@@ -13,7 +13,7 @@ FEATURE_COLUMNS = [
     "station_id"
 ]
 
-def create_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
+def create_engineered_features(df: pd.DataFrame, impute_weather: bool = True) -> pd.DataFrame:
     """
     Transforms raw air quality and meteorological observations into rich temporal
     and autoregressive features for ML training and forecasting.
@@ -53,13 +53,37 @@ def create_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
     # Handle missing weather or drop initial lag warmup rows
     df = df.dropna(subset=["aqi_lag_24", "aqi"]).reset_index(drop=True)
 
-    # Fill any sparse weather nulls with column medians
-    weather_cols = ["temperature", "humidity", "wind_speed", "rainfall"]
-    for wc in weather_cols:
-        if wc in df.columns:
-            df[wc] = df[wc].fillna(df[wc].median())
+    if impute_weather:
+        weather_cols = ["temperature", "humidity", "wind_speed", "rainfall"]
+        for wc in weather_cols:
+            if wc in df.columns:
+                med = df[wc].median()
+                df[wc] = df[wc].fillna(0.0 if pd.isna(med) else med)
 
     return df
+
+
+def impute_weather_split(
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Imputes missing meteorological values using medians computed strictly from
+    the training split to prevent data leakage into the held-out test split.
+    """
+    train_out = train_df.copy()
+    test_out = test_df.copy()
+    weather_cols = ["temperature", "humidity", "wind_speed", "rainfall"]
+    defaults = {"temperature": 25.0, "humidity": 55.0, "wind_speed": 6.0, "rainfall": 0.0}
+    for wc in weather_cols:
+        if wc in train_out.columns:
+            med = train_out[wc].median()
+            fill_val = defaults.get(wc, 0.0) if pd.isna(med) else float(med)
+            train_out[wc] = train_out[wc].fillna(fill_val)
+            if wc in test_out.columns:
+                test_out[wc] = test_out[wc].fillna(fill_val)
+    return train_out, test_out
+
 
 def chronological_train_test_split(
     df: pd.DataFrame, 
@@ -69,11 +93,19 @@ def chronological_train_test_split(
     Splits time series data chronologically across all stations so the model is
     tested strictly on the future held-out time horizon.
     """
+    if df.empty:
+        return df.copy(), df.copy()
+
     df = df.sort_values(by="timestamp").reset_index(drop=True)
-    split_idx = int(len(df) * (1.0 - test_ratio))
+    split_idx = max(1, min(len(df) - 1, int(len(df) * (1.0 - test_ratio))))
     split_timestamp = df.iloc[split_idx]["timestamp"]
 
     train_df = df[df["timestamp"] < split_timestamp].copy()
     test_df = df[df["timestamp"] >= split_timestamp].copy()
+
+    # Fallback to index split if all rows share the exact split_timestamp
+    if train_df.empty or test_df.empty:
+        train_df = df.iloc[:split_idx].copy()
+        test_df = df.iloc[split_idx:].copy()
 
     return train_df, test_df

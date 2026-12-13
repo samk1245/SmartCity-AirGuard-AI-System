@@ -14,9 +14,18 @@ from app.ml.preprocessing import FEATURE_COLUMNS
 
 _CACHED_MODEL_BUNDLE = None
 
+
+def invalidate_model_cache() -> None:
+    """Clears the in-memory cached model bundle after retraining."""
+    global _CACHED_MODEL_BUNDLE
+    _CACHED_MODEL_BUNDLE = None
+
+
 def get_latest_model_bundle() -> Optional[Dict[str, Any]]:
     """Loads and caches the active trained model bundle."""
     global _CACHED_MODEL_BUNDLE
+    if _CACHED_MODEL_BUNDLE is not None:
+        return _CACHED_MODEL_BUNDLE
     latest_path = os.path.join(settings.MODELS_DIR, "airguard_latest_model.joblib")
     if not os.path.exists(latest_path):
         return None
@@ -54,6 +63,8 @@ def generate_forecast(
         main_model = bundle["main_model"]
         lower_model = bundle.get("lower_model")
         upper_model = bundle.get("upper_model")
+        pm25_model = bundle.get("pm25_model")
+        pm10_model = bundle.get("pm10_model")
         version_str = bundle.get("version", "v1.0.0")
         metrics = bundle.get("metrics", {})
 
@@ -156,8 +167,15 @@ def generate_forecast(
             upper_val = max(lower_val, round(upper_val, 1))
 
             pred_cat = get_aqi_category(pred_val)
-            pred_pm25 = round(pred_val * 0.65, 1)
-            pred_pm10 = round(pred_val * 1.35, 1)
+            if pm25_model is not None:
+                pred_pm25 = max(2.0, round(float(pm25_model.predict(X_input)[0]), 1))
+            else:
+                pred_pm25 = round(pred_val * 0.65, 1)
+
+            if pm10_model is not None:
+                pred_pm10 = max(5.0, round(float(pm10_model.predict(X_input)[0]), 1))
+            else:
+                pred_pm10 = round(pred_val * 1.35, 1)
 
             # Append for autoregressive feedforward in subsequent hours
             aqi_seq.append(pred_val)
