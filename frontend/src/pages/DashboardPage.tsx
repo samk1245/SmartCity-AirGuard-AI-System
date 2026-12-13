@@ -20,8 +20,10 @@ import {
   Layers,
   ShieldCheck,
   Radio,
-  Flame
+  Flame,
+  Star,
 } from 'lucide-react';
+import { RevealOnScroll } from '../components/RevealOnScroll';
 import { CurrentSummary, City } from '../types';
 import { StatCard } from '../components/StatCard';
 import { AQIBadge } from '../components/AQIBadge';
@@ -62,6 +64,39 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [showComparison, setShowComparison] = useState(false);
   const [showExposureModal, setShowExposureModal] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('airguard_favorites');
+      return saved ? JSON.parse(saved) : ['Delhi', 'Bengaluru', 'Mumbai'];
+    } catch {
+      return ['Delhi', 'Bengaluru', 'Mumbai'];
+    }
+  });
+
+  const toggleFavorite = (city: string) => {
+    if (city === 'All') return;
+    setFavorites((prev) => {
+      const next = prev.includes(city) ? prev.filter((c) => c !== city) : [...prev, city];
+      try {
+        localStorage.setItem('airguard_favorites', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const formatFreshness = (isoDate?: string) => {
+    if (!isoDate) return 'Recently';
+    const ts = new Date(isoDate);
+    if (Number.isNaN(ts.getTime())) return 'Recently';
+    const diffMins = Math.max(0, Math.round((Date.now() - ts.getTime()) / 60000));
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    const diffHours = Math.round(diffMins / 60);
+    if (diffHours < 48) return `${diffHours}h ago`;
+    return ts.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
 
   if (loading || !summary) {
     return (
@@ -90,7 +125,40 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* Real-Time National Cities Ticker */}
       <LiveAqiTicker onSelectCity={onSelectCity} selectedCity={selectedCity} />
 
-      {/* Cinematic Hero Section (Heading: INTELLIGENCE FOR A CLEANER TOMORROW) */}
+      {/* Pinned Favorite Locations Bar */}
+      {favorites.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-2xl glass-card border border-emerald-500/20">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-mint-300 mr-1">
+            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+            Favorites:
+          </span>
+          <button
+            onClick={() => onSelectCity('All')}
+            className={`px-3 py-1 rounded-xl text-xs font-medium transition-colors ${
+              selectedCity === 'All'
+                ? 'bg-emerald-700 text-white preserve-white'
+                : 'bg-forest-900/70 text-slate-300 hover:border-emerald-500/40 border border-emerald-500/15'
+            }`}
+          >
+            All Cities
+          </button>
+          {favorites.map((fav) => (
+            <button
+              key={fav}
+              onClick={() => onSelectCity(fav)}
+              className={`px-3 py-1 rounded-xl text-xs font-medium transition-colors ${
+                selectedCity === fav
+                  ? 'bg-emerald-700 text-white preserve-white'
+                  : 'bg-forest-900/70 text-slate-300 hover:border-emerald-500/40 border border-emerald-500/15'
+              }`}
+            >
+              {fav}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Hero Section */}
       <CinematicHeroSection
         selectedCity={selectedCity}
         overallAqi={Math.round(summary.overall_aqi)}
@@ -100,6 +168,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         pm10={currentPm10}
         temperature={currentTemp}
         windSpeed={currentWind}
+        lastUpdated={formatFreshness(summary.last_updated)}
+        isFavorite={favorites.includes(selectedCity)}
+        onToggleFavorite={() => toggleFavorite(selectedCity)}
         onExploreDashboard={() => {
           const el = document.getElementById('live-metrics-grid');
           el?.scrollIntoView({ behavior: 'smooth' });
@@ -108,20 +179,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       />
 
       {/* Live 11-Parameter Environmental Metric Grid */}
-      <div id="live-metrics-grid">
-        <EnvironmentalMetricGrid
-          reading={primaryReading}
-          overallAqi={summary.overall_aqi}
-          overallCategory={summary.overall_category}
-          lastUpdated={new Date(summary.last_updated).toLocaleTimeString('en-IN', {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hour12: true,
-          })}
-          cityName={selectedCity}
-        />
-      </div>
+      <RevealOnScroll>
+        <div id="live-metrics-grid">
+          <EnvironmentalMetricGrid
+            reading={primaryReading}
+            overallAqi={summary.overall_aqi}
+            overallCategory={summary.overall_category}
+            lastUpdated={new Date(summary.last_updated).toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: true,
+            })}
+            cityName={selectedCity}
+          />
+        </div>
+      </RevealOnScroll>
 
       {/* Quick City Navigation Ribbon */}
       <CityRibbon

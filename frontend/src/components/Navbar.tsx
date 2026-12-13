@@ -9,7 +9,7 @@ import {
   User,
   Volume2,
   VolumeX,
-  Sparkles,
+  Menu,
 } from 'lucide-react';
 import { City } from '../types';
 import { isSoundEnabled, setSoundEnabled, playCyberClick } from '../utils/audioSystem';
@@ -29,6 +29,7 @@ interface NavbarProps {
   onNavigateToStreetView?: () => void;
   theme?: 'dark' | 'light';
   onToggleTheme?: () => void;
+  onToggleMobileMenu?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -40,9 +41,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onRefresh,
   isRefreshing,
   onOpenGlobalSearch,
-  onNavigateToShowcase,
-  theme = 'dark',
+  theme = 'light',
   onToggleTheme,
+  onToggleMobileMenu,
 }) => {
   const [soundActive, setSoundActive] = useState<boolean>(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
@@ -75,23 +76,28 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="sticky top-0 z-30 glass-panel border-b border-emerald-500/20 px-4 sm:px-6 py-3 backdrop-blur-2xl transition-all duration-300">
       <div className="flex items-center justify-between gap-4">
-        {/* Brand identity: Forest & Emerald spatial mark */}
+        {/* Brand identity: Forest & Emerald mark */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-emerald-600 via-emerald-500 to-mint-300 flex items-center justify-center shadow-glow-emerald border border-mint-300/40 relative overflow-hidden group">
-            <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300 pointer-events-none" />
-            <Wind className="w-5 h-5 text-forest-950 stroke-[2.5]" />
+          {onToggleMobileMenu && (
+            <button
+              onClick={onToggleMobileMenu}
+              className="lg:hidden p-2 rounded-xl border border-emerald-500/25 bg-forest-950/80 text-slate-300 hover:text-emerald-500 transition-colors"
+              aria-label="Toggle navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-emerald-700 via-emerald-600 to-emerald-400 flex items-center justify-center shadow-sm border border-emerald-400/30 relative overflow-hidden group">
+            <Wind className="w-5 h-5 text-white preserve-white stroke-[2.2]" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-black text-lg text-white tracking-tight">
-                AirGuard <span className="gradient-text-emerald">AI</span>
-              </span>
-              <span className="text-[10px] uppercase font-mono font-bold tracking-wider px-2 py-0.5 rounded-full bg-forest-900/90 text-mint-300 border border-emerald-500/40 shadow-inner">
-                48 Cities
+              <span className="font-display font-extrabold text-lg text-white tracking-tight">
+                AirGuard <span className="text-emerald-600 dark:text-emerald-400">Intelligence</span>
               </span>
             </div>
             <p className="text-[11px] text-slate-300 hidden lg:block font-medium">
-              Smart City Environmental Intelligence Platform
+              Environmental Air Quality &amp; Forecasting Platform
             </p>
           </div>
         </div>
@@ -177,25 +183,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 playCyberClick();
                 onToggleTheme();
               }}
-              className="p-2.5 rounded-xl bg-forest-950/80 border border-emerald-500/25 text-slate-300 hover:text-pista-300 transition-all hover:scale-105 active:scale-95"
-              title={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+              className="p-2.5 rounded-xl bg-forest-950/80 border border-emerald-500/25 text-slate-300 hover:text-emerald-500 transition-all hover:scale-105 active:scale-95"
+              title={theme === 'dark' ? 'Switch to Light Environmental Theme' : 'Switch to Dark Forest Theme'}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          )}
-
-          {/* Launchpad Showcase Shortcut */}
-          {onNavigateToShowcase && (
-            <button
-              onClick={() => {
-                playCyberClick();
-                onNavigateToShowcase();
-              }}
-              className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-purple-600 text-white font-black text-xs shadow-[0_5px_15px_rgba(168,85,247,0.35)] hover:shadow-[0_8px_20px_rgba(217,70,239,0.5)] hover:scale-105 active:scale-95 transition-all"
-              title="Open SaaS Launchpad Showcase"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-yellow-300 animate-spin" style={{ animationDuration: '4s' }} />
-              <span>Launchpad ✨</span>
             </button>
           )}
 

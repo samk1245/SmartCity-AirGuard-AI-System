@@ -65,6 +65,8 @@ interface SidebarProps {
   currentTab: NavTab;
   onTabChange: (tab: NavTab) => void;
   unreadAlertsCount: number;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 interface SidebarMenuItem {
@@ -79,29 +81,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onTabChange,
   unreadAlertsCount,
+  mobileOpen = false,
+  onCloseMobile,
 }) => {
   const [collapsed, setCollapsed] = useState<boolean>(false);
 
   // Group 1: Core Intelligence Platform
   const corePlatformItems: SidebarMenuItem[] = [
-    { id: 'showcase', label: 'Launchpad SaaS ✨', icon: Sparkles, badge: 'HYPER', badgeColor: 'bg-fuchsia-500/25 text-fuchsia-300 border border-fuchsia-400/40' },
     { id: 'dashboard', label: 'Overview Dashboard', icon: LayoutDashboard },
-    { id: 'live', label: 'Live Station Quality', icon: Activity, badge: 'LIVE', badgeColor: 'bg-emerald-500/25 text-mint-300 border border-emerald-400/40' },
-    { id: 'forecast', label: 'AI Predictions', icon: Sparkles, badge: 'ML', badgeColor: 'bg-mint-500/20 text-pista-300 border border-mint-400/40' },
-    { id: 'map', label: '3D City & GIS Map', icon: MapPin },
-    { id: 'hotspots', label: 'Pollution Hotspots', icon: Flame, badge: 'HOT', badgeColor: 'bg-rose-500/25 text-rose-300 border border-rose-500/40' },
+    { id: 'live', label: 'Live Station Quality', icon: Activity },
+    { id: 'forecast', label: 'AI Predictions', icon: Sparkles, badge: 'ML', badgeColor: 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/30' },
+    { id: 'map', label: 'Interactive AQI Map', icon: MapPin },
+    { id: 'hotspots', label: 'Pollution Hotspots', icon: Flame },
     { id: 'comparison', label: 'City Comparison', icon: ArrowRightLeft },
     { id: 'analytics', label: 'Environmental Analytics', icon: FileText },
-    { id: 'assistant', label: 'ECO AI Assistant', icon: Bot, badge: 'AI', badgeColor: 'bg-emerald-500/25 text-mint-300 border border-emerald-500/40' },
+    { id: 'assistant', label: 'ECO AI Assistant', icon: Bot },
     {
       id: 'alerts',
-      label: 'Alerts & Notifications',
+      label: 'Alerts & Rules',
       icon: AlertTriangle,
       badge: unreadAlertsCount > 0 ? unreadAlertsCount.toString() : undefined,
-      badgeColor: 'bg-rose-500 text-white shadow-glow-red',
+      badgeColor: 'bg-rose-500 text-white preserve-white',
     },
     { id: 'reports', label: 'Reports & Export', icon: FileSpreadsheet },
-    { id: 'admin', label: 'Smart City Admin', icon: Lock, badge: 'RBAC', badgeColor: 'bg-amber-500/25 text-amber-300 border border-amber-500/40' },
+    { id: 'admin', label: 'Admin Console', icon: Lock },
+    { id: 'showcase', label: 'Platform Overview', icon: Globe },
   ];
 
   // Group 2: Advanced Digital Twins & Interactive Physics
@@ -171,11 +175,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   return (
-    <aside
-      className={`relative z-20 shrink-0 border-r border-emerald-500/20 glass-panel backdrop-blur-2xl transition-all duration-300 flex flex-col justify-between ${
-        collapsed ? 'w-16' : 'w-64'
-      }`}
-    >
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
+          onClick={onCloseMobile}
+        />
+      )}
+      <aside
+        className={`fixed lg:sticky top-[65px] left-0 z-40 lg:z-20 h-[calc(100vh-65px)] shrink-0 border-r border-emerald-500/20 glass-panel backdrop-blur-2xl transition-all duration-300 flex flex-col justify-between ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        } ${collapsed ? 'w-16' : 'w-64'}`}
+      >
       {/* Top Section with collapse button */}
       <div className="p-3 border-b border-emerald-500/20 flex items-center justify-between">
         {!collapsed && (
@@ -233,14 +244,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-3 border-t border-emerald-500/20 bg-forest-950/80">
         {!collapsed ? (
           <div className="text-[10px] text-slate-300 flex items-center justify-between font-mono">
-            <span>AirGuard AI v2.5</span>
-            <span className="text-mint-400 font-bold">111 CAAQMS</span>
+            <span>AirGuard v2.5</span>
+            <span className="text-emerald-500 font-bold">CPCB NAQI</span>
           </div>
         ) : (
-          <div className="w-2 h-2 rounded-full bg-emerald-400 animate-ping mx-auto" />
+          <div className="w-2 h-2 rounded-full bg-emerald-500 mx-auto" />
         )}
       </div>
     </aside>
+    </>
   );
 };
 

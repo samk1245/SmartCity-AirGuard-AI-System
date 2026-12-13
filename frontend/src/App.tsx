@@ -49,7 +49,15 @@ export const App: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [forecastStationId, setForecastStationId] = useState<number | undefined>(undefined);
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem('airguard_theme');
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
 
   // Cross-page navigation state for Street View
   const [streetViewTarget, setStreetViewTarget] = useState<{
@@ -130,19 +138,27 @@ export const App: React.FC = () => {
   };
 
   const handleToggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('airguard_theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const primaryReading = summary?.readings[0];
 
   return (
     <div
-      className={`min-h-screen text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-forest-950 relative overflow-x-hidden ${
-        theme === 'light' ? 'light bg-slate-100 text-slate-900' : 'bg-forest-950 text-slate-100'
+      className={`min-h-screen flex flex-col font-sans selection:bg-emerald-500 selection:text-white relative overflow-x-hidden ${
+        theme === 'light' ? 'light bg-[#F6FAF7] text-[#0D3B26]' : 'bg-forest-950 text-slate-100'
       }`}
     >
-      {/* Background Animated Atmospheric Particles */}
-      <AtmosphericCanvas aqi={summary ? summary.overall_aqi : 120} />
+      {/* Background Animated Atmospheric Particles (subtle in dark mode) */}
+      {theme === 'dark' && <AtmosphericCanvas aqi={summary ? summary.overall_aqi : 120} />}
 
       {/* Global Quick Search Modal (Cmd+K) */}
       <GlobalSearchModal
@@ -183,18 +199,25 @@ export const App: React.FC = () => {
         onNavigateToStreetView={handleNavigateToCurrentLocationStreetView}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
       />
 
       <div className="flex flex-1 relative z-10">
         {/* Left Navigation Sidebar */}
         <Sidebar
           currentTab={currentTab}
-          onTabChange={setCurrentTab}
+          onTabChange={(tab) => {
+            setCurrentTab(tab);
+            setIsMobileMenuOpen(false);
+          }}
           unreadAlertsCount={summary?.active_alerts_count || 0}
+          mobileOpen={isMobileMenuOpen}
+          onCloseMobile={() => setIsMobileMenuOpen(false)}
         />
 
         {/* Main Content Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-7xl mx-auto w-full">
+          <div key={currentTab} className="animate-card-expand">
           {/* Core Platform Views */}
           {currentTab === 'showcase' && (
             <LandingShowcasePage
@@ -377,6 +400,7 @@ export const App: React.FC = () => {
           {currentTab === 'settings' && <SettingsPage />}
 
           {currentTab === 'about' && <AboutPage />}
+          </div>
         </main>
       </div>
     </div>

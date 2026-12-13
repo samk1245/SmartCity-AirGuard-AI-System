@@ -6,7 +6,8 @@ import {
   Activity,
   Compass,
   Radio,
-  Zap,
+  Star,
+  Clock,
 } from 'lucide-react';
 import { CityDigitalTwin3D } from './CityDigitalTwin3D';
 import { AnimatedCounter } from './AnimatedCounter';
@@ -21,6 +22,9 @@ interface CinematicHeroSectionProps {
   pm10?: number;
   temperature?: number;
   windSpeed?: number;
+  lastUpdated?: string;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
   onExploreDashboard: () => void;
   onPredictFuture: () => void;
 }
@@ -34,6 +38,9 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
   pm10 = 128,
   temperature = 28.5,
   windSpeed = 8.2,
+  lastUpdated,
+  isFavorite = false,
+  onToggleFavorite,
   onExploreDashboard,
   onPredictFuture,
 }) => {
@@ -49,101 +56,123 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
   const aqiStyle = getAqiColor(overallAqi);
 
   return (
-    <section className="relative w-full rounded-3xl overflow-hidden glass-panel border border-emerald-500/25 shadow-spatial-glass p-6 sm:p-8 lg:p-10 mb-8 backdrop-blur-3xl">
-      {/* Background radial gradient layers in deep emerald & forest */}
-      <div className="absolute -top-40 -left-40 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-mint-500/12 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full bg-[radial-gradient(ellipse_at_center,rgba(4,18,11,0)_0%,rgba(2,9,6,0.85)_100%)] pointer-events-none" />
-
-      {/* Subtle top edge specular light ray */}
-      <div className="absolute top-0 inset-x-0 h-[1.5px] bg-gradient-to-r from-transparent via-mint-300/40 to-transparent pointer-events-none" />
-
-      {/* Cinematic Sci-Fi Environmental Scanning Laser Beam */}
-      <div className="absolute inset-x-0 h-24 bg-gradient-to-b from-transparent via-emerald-400/10 to-transparent pointer-events-none animate-scanner-beam z-0" />
+    <section className="relative w-full rounded-3xl overflow-hidden glass-panel border border-emerald-500/20 p-6 sm:p-8 lg:p-10 mb-6">
+      {/* Subtle environmental ambient tint */}
+      <div className="absolute -top-32 -left-32 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-32 -right-32 w-80 h-80 bg-mint-400/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
         {/* Left Column: Heading, Subtitle, Key Stats & CTAs */}
-        <div className="lg:col-span-6 space-y-6">
-          {/* Futuristic Environmental Live Badge */}
-          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-forest-950/90 border border-emerald-500/40 text-mint-300 text-xs font-semibold tracking-wider uppercase shadow-glow-emerald backdrop-blur-md animate-ambient-breathe">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 shadow-glow-emerald" />
-            </span>
-            <span>Smart City Environmental Intelligence</span>
-            <span className="text-slate-500 font-mono">|</span>
-            <span className="text-mint-300 font-bold">{selectedCity === 'All' ? 'India National' : selectedCity}</span>
+        <div className="lg:col-span-6 space-y-5">
+          {/* Location & Data Freshness Badge */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-forest-900/90 border border-emerald-500/30 text-emerald-600 dark:text-mint-300 text-xs font-semibold">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span>{selectedCity === 'All' ? 'India Monitoring Network' : selectedCity}</span>
+            </div>
+
+            {selectedCity !== 'All' && onToggleFavorite && (
+              <button
+                onClick={onToggleFavorite}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition-colors ${
+                  isFavorite
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-600'
+                    : 'bg-forest-950/70 border-emerald-500/20 text-slate-300 hover:border-emerald-500/40'
+                }`}
+                title={isFavorite ? 'Remove from favorites' : 'Pin city to favorites'}
+              >
+                <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-amber-500 text-amber-500' : ''}`} />
+                <span>{isFavorite ? 'Pinned' : 'Pin City'}</span>
+              </button>
+            )}
+
+            {lastUpdated && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-forest-950/70 border border-emerald-500/20 text-[11px] font-mono text-slate-300">
+                <Clock className="w-3 h-3 text-emerald-500" />
+                <span>Updated {lastUpdated}</span>
+              </div>
+            )}
           </div>
 
-          {/* Main Heading & Subtitle */}
+          {/* Main Heading & Subtitle with staggered text reveal */}
           <div className="space-y-3">
-            <h1 className="text-3xl sm:text-4xl xl:text-5xl font-black text-white tracking-tight leading-tight uppercase font-sans">
-              <span className="block text-white">INTELLIGENCE FOR A</span>
-              <span className="animate-holographic-text drop-shadow-[0_0_30px_rgba(52,211,153,0.45)]">CLEANER TOMORROW</span>
+            <h1 className="font-display text-3xl sm:text-4xl xl:text-[2.65rem] font-extrabold text-white tracking-tight leading-[1.15]">
+              <span className="block animate-text-reveal">Air Quality Intelligence</span>
+              <span
+                className="block animate-text-reveal text-emerald-600 dark:text-emerald-400"
+                style={{ animationDelay: '90ms' }}
+              >
+                for Cleaner Cities
+              </span>
             </h1>
-            <p className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-xl font-normal">
-              Predicting pollution. Understanding our cities. Building a healthier future through artificial intelligence.
+            <p
+              className="text-slate-300 text-sm sm:text-base leading-relaxed max-w-xl animate-text-reveal"
+              style={{ animationDelay: '160ms' }}
+            >
+              Monitor CPCB ambient pollutants, explore city-level dispersion, and forecast AQI, PM2.5, and PM10 with quantile confidence intervals.
             </p>
           </div>
 
-          {/* Floating Spatial AQI Badge + Live Metrics Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-2">
-            <div className={`p-3.5 rounded-2xl border ${aqiStyle.border} ${aqiStyle.bg} backdrop-blur-md flex flex-col justify-between shadow-glass relative overflow-hidden`}>
+          {/* Live Metrics Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-1">
+            <div className={`p-3.5 rounded-2xl border ${aqiStyle.border} ${aqiStyle.bg} flex flex-col justify-between`}>
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">Live AQI</span>
-                <Radio className={`w-3.5 h-3.5 ${aqiStyle.text} animate-pulse`} />
+                <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">AQI</span>
+                <Radio className={`w-3.5 h-3.5 ${aqiStyle.text}`} />
               </div>
               <div className="mt-1">
                 <span className={`text-2xl sm:text-3xl font-extrabold ${aqiStyle.text}`}>
                   <AnimatedCounter value={overallAqi} />
                 </span>
-                <span className="text-[10px] block font-semibold text-slate-300 truncate font-mono">
+                <span className="text-[11px] block font-semibold text-slate-300 truncate">
                   {overallCategory}
                 </span>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 backdrop-blur-md flex flex-col justify-between shadow-glass">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">PM2.5</span>
+            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 flex flex-col justify-between">
+              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">PM2.5</span>
               <div className="mt-1">
-                <span className="text-2xl font-bold text-white font-sans">
+                <span className="text-2xl font-bold text-white">
                   <AnimatedCounter value={pm25} decimals={1} />
                 </span>
-                <span className="text-[10px] block text-mint-300 font-mono font-medium">µg/m³</span>
+                <span className="text-[11px] block text-emerald-600 dark:text-mint-300 font-mono">µg/m³</span>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 backdrop-blur-md flex flex-col justify-between shadow-glass">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">Stations</span>
+            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 flex flex-col justify-between">
+              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">PM10</span>
               <div className="mt-1">
-                <span className="text-2xl font-bold text-white font-sans">
-                  <AnimatedCounter value={stationCount || 111} />
+                <span className="text-2xl font-bold text-white">
+                  <AnimatedCounter value={pm10} decimals={1} />
                 </span>
-                <span className="text-[10px] block text-emerald-400 font-semibold font-mono">CAAQMS Live</span>
+                <span className="text-[11px] block text-emerald-600 dark:text-mint-300 font-mono">µg/m³</span>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 backdrop-blur-md flex flex-col justify-between shadow-glass">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">ML Accuracy</span>
+            <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-forest-950/70 flex flex-col justify-between">
+              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">Stations</span>
               <div className="mt-1">
-                <span className="text-2xl font-bold text-emerald-400 font-sans">94.2%</span>
-                <span className="text-[10px] block text-mint-300 font-mono font-medium">R² 0.94</span>
+                <span className="text-2xl font-bold text-white">
+                  <AnimatedCounter value={stationCount || 0} />
+                </span>
+                <span className="text-[11px] block text-emerald-600 dark:text-emerald-400 font-mono">Active</span>
               </div>
             </div>
           </div>
 
-          {/* Action Buttons: 1. Explore Live Dashboard, 2. Predict Future Pollution */}
-          <div className="flex flex-wrap items-center gap-4 pt-2">
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
               onClick={() => {
                 playCyberClick();
                 onExploreDashboard();
               }}
-              className="btn-cinematic-emerald px-6 py-3.5 rounded-2xl flex items-center gap-2.5 text-sm font-bold shadow-glow-emerald group cursor-pointer"
+              className="px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white preserve-white flex items-center gap-2 text-sm font-semibold shadow-sm transition-all hover:-translate-y-0.5 cursor-pointer"
             >
-              <Activity className="w-4 h-4 stroke-[2.5]" />
-              <span>Explore Live Dashboard</span>
-              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+              <Activity className="w-4 h-4" />
+              <span>Explore Telemetry</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
 
             <button
@@ -151,21 +180,17 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
                 playCyberClick();
                 onPredictFuture();
               }}
-              className="btn-cinematic-glass px-6 py-3.5 rounded-2xl flex items-center gap-2.5 text-sm font-semibold hover:text-mint-300 group cursor-pointer"
+              className="px-5 py-3 rounded-xl border border-emerald-500/30 bg-forest-900/80 hover:border-emerald-500/60 text-white flex items-center gap-2 text-sm font-semibold transition-all hover:-translate-y-0.5 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
-              <span>Predict Future Pollution</span>
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>View AQI Forecast</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-300 pt-1 font-medium">
+          <div className="flex items-center gap-4 text-xs text-slate-300 pt-1">
             <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>CPCB Statutory Breakpoints</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-mint-400" />
-              <span>Open-Meteo Reanalysis</span>
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>CPCB NAQI Standards</span>
             </div>
           </div>
         </div>
