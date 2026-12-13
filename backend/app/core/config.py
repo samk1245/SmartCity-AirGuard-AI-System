@@ -19,11 +19,12 @@ class Settings(BaseSettings):
     ]
 
     # Database
-    DATABASE_URL: str = "sqlite:///./airguard.db"
+    _BACKEND_DIR: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    DATABASE_URL: str = f"sqlite:///{os.path.join(_BACKEND_DIR, 'airguard.db').replace(os.sep, '/')}"
 
     # File and Model storage
-    DATASETS_DIR: str = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "datasets")
-    MODELS_DIR: str = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saved_models")
+    DATASETS_DIR: str = os.path.join(_BACKEND_DIR, "datasets")
+    MODELS_DIR: str = os.path.join(_BACKEND_DIR, "saved_models")
 
     # External APIs
     OPENAQ_API_KEY: str = ""

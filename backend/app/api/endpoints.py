@@ -17,11 +17,15 @@ from app.schemas.schemas import (
     CurrentAirQualitySummary, AirQualityReading,
     HistoricalAnalyticsResponse, ForecastResponse,
     ModelTrainRequest, ModelMetricsResponse,
-    AlertItem, AlertSummary, MapStationListResponse, StationMapItem
+    AlertItem, AlertSummary, AlertRuleCreate, AlertRuleResponse,
+    MapStationListResponse, StationMapItem
 )
 from app.services.aqi_calculator import get_aqi_category
 from app.services.analytics_service import get_historical_analytics
-from app.services.alert_service import get_alerts_list, acknowledge_alert
+from app.services.alert_service import (
+    get_alerts_list, acknowledge_alert,
+    list_alert_rules, create_alert_rule, delete_alert_rule, evaluate_alert_rules,
+)
 from app.services.dataset_service import validate_and_import_csv
 from app.services.india_locations import get_all_states, get_cities_for_state, search_cities_india, get_state_summary
 from app.services.health_recommendations import get_health_recommendations
@@ -30,8 +34,35 @@ from app.services.travel_advisor_service import analyze_travel_route
 from app.ml.train import train_and_save_model
 from app.ml.predict import generate_forecast, get_latest_model_bundle
 from app.core.config import settings
+from app.core.cache import api_cache
 
 router = APIRouter()
+
+
+def _get_latest_observations_map(
+    db: Session, station_ids: Optional[List[int]] = None
+) -> Dict[int, AirQualityObservation]:
+    """Fetch the latest observation per station in a single SQL query (avoids N+1)."""
+    subq = db.query(
+        AirQualityObservation.station_id,
+        func.max(AirQualityObservation.timestamp).label("max_ts"),
+    )
+    if station_ids is not None:
+        if not station_ids:
+            return {}
+        subq = subq.filter(AirQualityObservation.station_id.in_(station_ids))
+    subq = subq.group_by(AirQualityObservation.station_id).subquery()
+
+    rows = (
+        db.query(AirQualityObservation)
+        .join(
+            subq,
+            (AirQualityObservation.station_id == subq.c.station_id)
+            & (AirQualityObservation.timestamp == subq.c.max_ts),
+        )
+        .all()
+    )
+    return {obs.station_id: obs for obs in rows}
 
 # 1. Health check
 @router.get("/health", response_model=HealthResponse, tags=["System"])
@@ -98,12 +129,10 @@ def get_current_air_quality(
     if not stations:
         raise HTTPException(status_code=404, detail="No matching stations found.")
 
+    latest_map = _get_latest_observations_map(db, [st.id for st in stations])
     readings: List[AirQualityReading] = []
     for st in stations:
-        latest = db.query(AirQualityObservation)\
-            .filter(AirQualityObservation.station_id == st.id)\
-            .order_by(AirQualityObservation.timestamp.desc())\
-            .first()
+        latest = latest_map.get(st.id)
 
         if latest:
             readings.append(
@@ -232,6 +261,7 @@ async def upload_dataset_csv(
         raise HTTPException(status_code=400, detail="File size exceeds maximum 25 MB limit.")
 
     report = validate_and_import_csv(db=db, file_bytes=content, filename=file.filename)
+    api_cache.invalidate()
     return report
 
 # 7. AI Forecasting
@@ -272,11 +302,17 @@ def get_model_metrics(db: Session = Depends(get_db)):
     metrics = json.loads(meta.metrics_json)
     features = json.loads(meta.features_json)
 
-    # Fetch last 40 actual vs predicted points for evaluation chart
+    # Fetch last 60 actual vs predicted points & feature importances from active bundle
     bundle = get_latest_model_bundle()
     sample_points = []
+    feature_importances = []
+    pm25_metrics = None
+    pm10_metrics = None
     if bundle:
         sample_points = bundle.get("actual_vs_predicted_sample", [])
+        feature_importances = bundle.get("feature_importances", [])
+        pm25_metrics = bundle.get("pm25_metrics")
+        pm10_metrics = bundle.get("pm10_metrics")
 
     return {
         "model_name": meta.model_name,
@@ -286,7 +322,10 @@ def get_model_metrics(db: Session = Depends(get_db)):
         "train_samples": meta.train_samples,
         "test_samples": meta.test_samples,
         "metrics": metrics,
+        "pm25_metrics": pm25_metrics,
+        "pm10_metrics": pm10_metrics,
         "features_used": features,
+        "feature_importances": feature_importances,
         "actual_vs_predicted_sample": sample_points,
         "is_active": meta.is_active
     }
@@ -328,14 +367,54 @@ def acknowledge_alert_endpoint(alert_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Alert record not found.")
     return AlertItem.model_validate(alert)
 
+
+@router.get("/alerts/rules", response_model=List[AlertRuleResponse], tags=["Alerts"])
+def get_alert_rules(db: Session = Depends(get_db)):
+    """List all user-configured pollution threshold alert rules."""
+    return [AlertRuleResponse.model_validate(r) for r in list_alert_rules(db)]
+
+
+@router.post("/alerts/rules", response_model=AlertRuleResponse, status_code=201, tags=["Alerts"])
+def create_alert_rule_endpoint(req: AlertRuleCreate, db: Session = Depends(get_db)):
+    """Create a configurable pollution alert threshold rule."""
+    rule = create_alert_rule(
+        db=db,
+        name=req.name,
+        pollutant=req.pollutant,
+        threshold=req.threshold,
+        severity=req.severity,
+        city_name=req.city_name,
+    )
+    return AlertRuleResponse.model_validate(rule)
+
+
+@router.delete("/alerts/rules/{rule_id}", tags=["Alerts"])
+def delete_alert_rule_endpoint(rule_id: int, db: Session = Depends(get_db)):
+    """Delete a configured pollution alert rule."""
+    if not delete_alert_rule(db, rule_id):
+        raise HTTPException(status_code=404, detail="Alert rule not found.")
+    return {"deleted": True, "id": rule_id}
+
+
+@router.post("/alerts/evaluate", tags=["Alerts"])
+def evaluate_alert_rules_endpoint(db: Session = Depends(get_db)):
+    """Evaluate all active alert rules against latest station readings."""
+    return evaluate_alert_rules(db)
+
 # 11. Interactive Map Stations Endpoint
 @router.get("/map/stations", response_model=MapStationListResponse, tags=["Map Visualization"])
 def get_map_stations(city_name: Optional[str] = None, db: Session = Depends(get_db)):
+    cache_key = f"map_stations:{city_name or 'all'}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     query = db.query(Station).filter(Station.is_active == True)
     if city_name:
         query = query.join(City).filter(City.name.ilike(f"%{city_name}%"))
 
     stations = query.all()
+    latest_map = _get_latest_observations_map(db, [st.id for st in stations])
     map_items: List[StationMapItem] = []
     city_centers: Dict[str, Dict[str, float]] = {
         "Delhi": {"lat": 28.6139, "lng": 77.2090},
@@ -356,10 +435,7 @@ def get_map_stations(city_name: Optional[str] = None, db: Session = Depends(get_
     }
 
     for st in stations:
-        latest = db.query(AirQualityObservation)\
-            .filter(AirQualityObservation.station_id == st.id)\
-            .order_by(AirQualityObservation.timestamp.desc())\
-            .first()
+        latest = latest_map.get(st.id)
 
         if latest:
             map_items.append(
@@ -381,10 +457,12 @@ def get_map_stations(city_name: Optional[str] = None, db: Session = Depends(get_
                 )
             )
 
-    return MapStationListResponse(
+    result = MapStationListResponse(
         stations=map_items,
         city_centers=city_centers
     )
+    api_cache.set(cache_key, result, ttl=30.0)
+    return result
 
 # 12. Live User Location & Global Coordinates Air Quality
 @router.get("/live-location/air-quality", tags=["Live Location & Global GIS"])
@@ -556,29 +634,47 @@ def compare_locations_air_quality(
             results.append({"city": city_name, "available": False, "error": "No continuous monitoring data available"})
             continue
 
+        latest_map = _get_latest_observations_map(db, [st.id for st in stations])
         city_readings = []
         for st in stations:
-            latest = db.query(AirQualityObservation)\
-                .filter(AirQualityObservation.station_id == st.id)\
-                .order_by(desc(AirQualityObservation.timestamp))\
-                .first()
+            latest = latest_map.get(st.id)
             if latest:
                 city_readings.append({
                     "station": st.name,
                     "aqi": latest.aqi,
                     "pm25": latest.pm25,
                     "pm10": latest.pm10,
+                    "no2": latest.no2,
+                    "so2": latest.so2,
+                    "co": latest.co,
+                    "o3": latest.o3,
+                    "temperature": latest.temperature,
+                    "humidity": latest.humidity,
+                    "wind_speed": latest.wind_speed,
+                    "primary_pollutant": latest.primary_pollutant,
                     "category": get_aqi_category(latest.aqi),
                     "timestamp": latest.timestamp.isoformat() if latest.timestamp else None,
                 })
 
         if city_readings:
             avg_aqi = sum(r["aqi"] for r in city_readings) / len(city_readings)
+            def _avg_field(field: str):
+                vals = [r[field] for r in city_readings if r.get(field) is not None]
+                return round(sum(vals) / len(vals), 1) if vals else None
+
             results.append({
                 "city": city_name,
                 "available": True,
                 "station_count": len(city_readings),
                 "average_aqi": round(avg_aqi, 1),
+                "avg_pm25": _avg_field("pm25"),
+                "avg_pm10": _avg_field("pm10"),
+                "avg_no2": _avg_field("no2"),
+                "avg_so2": _avg_field("so2"),
+                "avg_co": _avg_field("co"),
+                "avg_o3": _avg_field("o3"),
+                "avg_temperature": _avg_field("temperature"),
+                "avg_humidity": _avg_field("humidity"),
                 "category": get_aqi_category(avg_aqi),
                 "stations": city_readings,
             })
@@ -611,16 +707,14 @@ def get_nearby_stations(
         return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
     all_stations = db.query(Station).filter(Station.is_active == True).all()
+    latest_map = _get_latest_observations_map(db, [st.id for st in all_stations])
     nearby = []
     for st in all_stations:
         if st.latitude is None or st.longitude is None:
             continue
         dist = haversine_km(latitude, longitude, st.latitude, st.longitude)
         if dist <= radius_km:
-            latest = db.query(AirQualityObservation)\
-                .filter(AirQualityObservation.station_id == st.id)\
-                .order_by(desc(AirQualityObservation.timestamp))\
-                .first()
+            latest = latest_map.get(st.id)
             nearby.append({
                 "station_id": st.id,
                 "station_name": st.name,
@@ -655,7 +749,14 @@ def get_india_pollution_scoreboard(
     """
     India Pollution Scoreboard: Ranking Indian cities by verified current ambient AQI.
     """
+    cache_key = f"scoreboard:{sort_by}:{limit}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     cities_db = db.query(City).all()
+    all_station_ids = [s.id for c in cities_db for s in c.stations if s.is_active]
+    latest_map = _get_latest_observations_map(db, all_station_ids)
     city_scores = []
 
     for city in cities_db:
@@ -664,10 +765,7 @@ def get_india_pollution_scoreboard(
             continue
         readings = []
         for st in active_stations:
-            latest = db.query(AirQualityObservation)\
-                .filter(AirQualityObservation.station_id == st.id)\
-                .order_by(desc(AirQualityObservation.timestamp))\
-                .first()
+            latest = latest_map.get(st.id)
             if latest:
                 readings.append(latest.aqi)
         if readings:
@@ -684,13 +782,15 @@ def get_india_pollution_scoreboard(
             })
 
     city_scores.sort(key=lambda x: x["average_aqi"], reverse=(sort_by == "worst"))
-    return {
+    result = {
         "scoreboard": city_scores[:limit],
         "sort_by": sort_by,
         "timestamp": datetime.utcnow().isoformat(),
-        "methodology": "Composite average of real-time CAAQMS station telemetry across municipal boundary",
+        "methodology": "Composite average of CAAQMS station telemetry across municipal boundary",
         "note": "Exclusively verified continuous monitoring stations are ranked.",
     }
+    api_cache.set(cache_key, result, ttl=30.0)
+    return result
 
 
 # 22. Atmospheric Boundary Layer & Thermal Inversion Analysis
