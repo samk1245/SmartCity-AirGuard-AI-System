@@ -135,7 +135,8 @@ class ModelMetricsResponse(BaseModel):
     test_samples: int
     metrics: Dict[str, Any] # r2, mae, rmse, baseline_mae
     features_used: List[str]
-    actual_vs_predicted_sample: List[Dict[str, float]]
+    feature_importances: List[Dict[str, Any]] = []
+    actual_vs_predicted_sample: List[Dict[str, Any]]
     is_active: bool
 
 # Alerts
@@ -161,6 +162,27 @@ class AlertSummary(BaseModel):
     critical_count: int
     warning_count: int
     recent_alerts: List[AlertItem]
+
+
+class AlertRuleCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    city_name: Optional[str] = Field(default=None, max_length=100)
+    pollutant: str = Field(default="aqi", pattern="^(aqi|pm25|pm10|no2|so2|co|o3)$")
+    threshold: float = Field(..., gt=0, le=1000)
+    severity: str = Field(default="Warning", pattern="^(Info|Warning|Danger|Critical)$")
+
+
+class AlertRuleResponse(BaseModel):
+    id: int
+    name: str
+    city_name: Optional[str] = None
+    pollutant: str
+    threshold: float
+    severity: str
+    is_active: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 # Map Visualization
 class StationMapItem(BaseModel):

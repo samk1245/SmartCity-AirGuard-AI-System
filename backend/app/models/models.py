@@ -136,3 +136,16 @@ class AlertRecord(Base):
     acknowledged_at = Column(DateTime, nullable=True)
 
     station = relationship("Station", back_populates="alerts")
+
+
+class AlertRule(Base):
+    __tablename__ = "alert_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False)
+    city_name = Column(String(100), nullable=True, index=True)  # None = all cities
+    pollutant = Column(String(20), default="aqi", nullable=False)  # aqi, pm25, pm10, no2
+    threshold = Column(Float, nullable=False)
+    severity = Column(String(20), default="Warning", nullable=False)  # Info, Warning, Danger, Critical
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
