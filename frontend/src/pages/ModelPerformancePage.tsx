@@ -9,6 +9,8 @@ import {
 import {
   ResponsiveContainer,
   ComposedChart,
+  BarChart,
+  Bar,
   Line,
   XAxis,
   YAxis,
@@ -115,44 +117,52 @@ export const ModelPerformancePage: React.FC = () => {
       ) : (
         <>
           {/* Metrics KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="glass-card bg-forest-950/80 border border-emerald-500/25 rounded-2xl p-5 shadow-glass">
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">R² Coefficient</span>
+              <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
+                {modelData.metrics.r2}
+              </div>
+              <div className="text-xs text-slate-400 mt-2 font-mono">
+                Explained Variance ({(modelData.metrics.r2 * 100).toFixed(1)}%)
+              </div>
+            </div>
+
             <div className="glass-card bg-forest-950/80 border border-emerald-500/25 rounded-2xl p-5 shadow-glass">
               <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Mean Absolute Error (MAE)</span>
               <div className="text-3xl font-black text-white mt-1">
-                {modelData.metrics.mae} <span className="text-xs font-mono font-normal text-mint-300/80">AQI pts</span>
+                {modelData.metrics.mae} <span className="text-xs font-mono font-normal text-mint-300/80">AQI</span>
               </div>
-              <div className="text-xs text-emerald-400 mt-2 flex items-center gap-1 font-semibold">
-                <span>▲ {modelData.metrics.mae_improvement_percent || '31.4'}% better than Baseline</span>
+              <div className="text-xs text-emerald-600 dark:text-emerald-400 mt-2 flex items-center gap-1 font-semibold">
+                <span>▲ {modelData.metrics.mae_improvement_percent ?? '0'}% vs Baseline</span>
               </div>
             </div>
 
             <div className="glass-card bg-forest-950/80 border border-emerald-500/25 rounded-2xl p-5 shadow-glass">
               <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Root Mean Squared Error</span>
-              <div className="text-3xl font-black text-mint-400 mt-1">
+              <div className="text-3xl font-black text-emerald-700 dark:text-mint-400 mt-1">
                 {modelData.metrics.rmse}
               </div>
               <div className="text-xs text-slate-400 mt-2 font-mono">
-                Baseline RMSE: {modelData.metrics.baseline_rmse || '153.4'}
+                Baseline RMSE: {modelData.metrics.baseline_rmse ?? 'N/A'}
               </div>
             </div>
 
             <div className="glass-card bg-forest-950/80 border border-emerald-500/25 rounded-2xl p-5 shadow-glass">
-              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Held-out Test Samples</span>
-              <div className="text-3xl font-black text-white mt-1">
-                {modelData.test_samples.toLocaleString()}
-              </div>
-              <div className="text-xs text-slate-400 mt-2 font-mono">
-                Train: {modelData.train_samples.toLocaleString()} (80/20 Chrono Split)
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">PM2.5 &amp; PM10 Models</span>
+              <div className="text-sm font-bold text-white mt-2 space-y-1 font-mono">
+                <div>PM2.5 MAE: {modelData.metrics.pm25_mae ?? 'N/A'} (R² {modelData.metrics.pm25_r2 ?? 'N/A'})</div>
+                <div>PM10 MAE: {modelData.metrics.pm10_mae ?? 'N/A'} (R² {modelData.metrics.pm10_r2 ?? 'N/A'})</div>
               </div>
             </div>
 
             <div className="glass-card bg-forest-950/80 border border-emerald-500/25 rounded-2xl p-5 shadow-glass">
               <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Active Architecture</span>
-              <div className="text-base font-bold text-emerald-400 mt-1 truncate">
+              <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 mt-1 truncate">
                 {modelData.model_name}
               </div>
               <div className="text-xs text-slate-400 mt-2 truncate font-mono">
-                Version: {modelData.version}
+                {modelData.train_samples.toLocaleString()} train / {modelData.test_samples.toLocaleString()} test
               </div>
             </div>
           </div>
@@ -192,7 +202,7 @@ export const ModelPerformancePage: React.FC = () => {
                     type="monotone"
                     dataKey="actual"
                     name="Actual Ground Truth AQI"
-                    stroke="#ffffff"
+                    stroke="#334155"
                     strokeWidth={2}
                     dot={{ r: 2 }}
                   />
@@ -224,6 +234,36 @@ export const ModelPerformancePage: React.FC = () => {
               </ResponsiveContainer>
             </div>
           </div>
+
+          {/* Feature Importance Visualization */}
+          {modelData.feature_importances && modelData.feature_importances.length > 0 && (
+            <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 shadow-glass">
+              <h3 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                <Sliders className="w-4 h-4 text-emerald-500" />
+                Permutation Feature Importance (Held-Out Test Set)
+              </h3>
+              <p className="text-xs text-slate-400 mb-4">
+                Normalized contribution of temporal, lag, rolling, and meteorological features to AQI prediction accuracy.
+              </p>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={modelData.feature_importances.slice(0, 10)}
+                    layout="vertical"
+                    margin={{ top: 4, right: 24, left: 20, bottom: 4 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,185,129,0.12)" />
+                    <XAxis type="number" stroke="#64748b" fontSize={11} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
+                    <YAxis type="category" dataKey="feature" stroke="#64748b" fontSize={11} width={115} />
+                    <Tooltip
+                      formatter={(value: any) => [`${(Number(value) * 100).toFixed(2)}%`, 'Importance']}
+                    />
+                    <Bar dataKey="importance" fill="#10B981" radius={[0, 6, 6, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
 
           {/* Feature Engineering Registry */}
           <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 shadow-glass">

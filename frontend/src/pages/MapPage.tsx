@@ -144,8 +144,9 @@ export const MapPage: React.FC<MapPageProps> = ({
   const [clickedAtmosphere, setClickedAtmosphere] = useState<LiveAtmosphericData | null>(null);
   const [loadingClicked, setLoadingClicked] = useState<boolean>(false);
 
-  // Base map style: dark, satellite, streets
-  const [tileLayer, setTileLayer] = useState<'dark' | 'satellite' | 'streets'>('dark');
+  // Base map style: streets, dark, satellite
+  const [tileLayer, setTileLayer] = useState<'dark' | 'satellite' | 'streets'>('streets');
+  const [aqiCategoryFilter, setAqiCategoryFilter] = useState<string>('All');
 
   // Multi-layer layer toggles:
   // 1. Live Stations
@@ -165,9 +166,15 @@ export const MapPage: React.FC<MapPageProps> = ({
 
   const tileUrls = {
     dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{z}',
+    satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     streets: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   };
+
+  const filteredStations = stations.filter((st) => {
+    if (aqiCategoryFilter === 'All') return true;
+    if (aqiCategoryFilter === 'Hotspots') return st.latest_aqi >= 200;
+    return st.category === aqiCategoryFilter;
+  });
 
   const cityCoordinates: Record<string, [number, number]> = {
     Delhi: [28.6139, 77.209],
@@ -365,8 +372,24 @@ export const MapPage: React.FC<MapPageProps> = ({
           </button>
         </div>
 
-        {/* Base Map Switcher */}
-        <div className="flex items-center bg-forest-950/85 border border-emerald-500/25 rounded-xl p-1 text-xs font-mono">
+        {/* AQI Category Filter + Base Map Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={aqiCategoryFilter}
+            onChange={(e) => setAqiCategoryFilter(e.target.value)}
+            className="px-3 py-1.5 rounded-xl bg-forest-950/85 border border-emerald-500/25 text-xs text-white font-medium focus:outline-none cursor-pointer"
+          >
+            <option value="All">All Stations ({stations.length})</option>
+            <option value="Hotspots">Hotspots (AQI ≥ 200)</option>
+            <option value="Good">Good (0–50)</option>
+            <option value="Satisfactory">Satisfactory (51–100)</option>
+            <option value="Moderate">Moderate (101–200)</option>
+            <option value="Poor">Poor (201–300)</option>
+            <option value="Very Poor">Very Poor (301–400)</option>
+            <option value="Severe">Severe (&gt; 400)</option>
+          </select>
+
+          <div className="flex items-center bg-forest-950/85 border border-emerald-500/25 rounded-xl p-1 text-xs font-mono">
           <button
             onClick={() => setTileLayer('dark')}
             className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
@@ -391,13 +414,14 @@ export const MapPage: React.FC<MapPageProps> = ({
           >
             Streets
           </button>
+          </div>
         </div>
       </div>
 
       {/* Main Map + Station Detail Drawer */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 h-[650px]">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 lg:h-[650px]">
         {/* Leaflet Map Viewport */}
-        <div className="lg:col-span-3 rounded-3xl overflow-hidden border border-emerald-500/25 shadow-spatial-glass relative bg-forest-950">
+        <div className="lg:col-span-3 h-[440px] lg:h-full rounded-3xl overflow-hidden border border-emerald-500/25 shadow-spatial-glass relative bg-forest-950">
           {loading && (
             <div className="absolute inset-0 bg-forest-950/80 backdrop-blur-sm z-20 flex items-center justify-center text-mint-300 text-xs font-semibold gap-2 font-mono">
               <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
@@ -421,7 +445,7 @@ export const MapPage: React.FC<MapPageProps> = ({
 
             {/* Simulated Heatmap Diffusion Circles around active stations */}
             {layerHeatmap &&
-              stations.map((st) => (
+              filteredStations.map((st) => (
                 <Circle
                   key={`heat-${st.id}`}
                   center={[st.latitude, st.longitude]}
@@ -468,7 +492,7 @@ export const MapPage: React.FC<MapPageProps> = ({
               ))}
 
             {/* Indian Monitoring Stations Markers */}
-            {stations.map((st) => (
+            {filteredStations.map((st) => (
               <Marker
                 key={st.id}
                 position={[st.latitude, st.longitude]}

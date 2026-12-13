@@ -6,30 +6,89 @@ import {
   Clock,
   Filter,
   RefreshCw,
-  BellRing
+  BellRing,
+  Plus,
+  Trash2,
+  Play,
+  Sliders,
 } from 'lucide-react';
-import { AlertSummary, AlertItem } from '../types';
+import { AlertSummary, AlertRule } from '../types';
 import { api } from '../services/api';
 
 export const AlertsPage: React.FC = () => {
   const [alertSummary, setAlertSummary] = useState<AlertSummary | null>(null);
+  const [rules, setRules] = useState<AlertRule[]>([]);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState('All');
   const [ackFilter, setAckFilter] = useState<boolean | undefined>(undefined);
   const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
 
+  // New rule form state
+  const [ruleName, setRuleName] = useState('');
+  const [ruleCity, setRuleCity] = useState('');
+  const [rulePollutant, setRulePollutant] = useState('aqi');
+  const [ruleThreshold, setRuleThreshold] = useState('180');
+  const [ruleSeverity, setRuleSeverity] = useState<'Info' | 'Warning' | 'Danger' | 'Critical'>('Warning');
+  const [evaluating, setEvaluating] = useState(false);
+  const [evalMessage, setEvalMessage] = useState<string | null>(null);
+
   const loadAlerts = async () => {
     try {
       setLoading(true);
-      const data = await api.getAlerts(
-        severityFilter !== 'All' ? severityFilter : undefined,
-        ackFilter
-      );
+      const [data, rulesData] = await Promise.all([
+        api.getAlerts(
+          severityFilter !== 'All' ? severityFilter : undefined,
+          ackFilter
+        ),
+        api.getAlertRules(),
+      ]);
       setAlertSummary(data);
+      setRules(rulesData);
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleName.trim()) return;
+    try {
+      const created = await api.createAlertRule({
+        name: ruleName.trim(),
+        city_name: ruleCity.trim() || undefined,
+        pollutant: rulePollutant,
+        threshold: Number(ruleThreshold) || 180,
+        severity: ruleSeverity,
+      });
+      setRules((prev) => [created, ...prev]);
+      setRuleName('');
+      setRuleCity('');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteRule = async (id: number) => {
+    try {
+      await api.deleteAlertRule(id);
+      setRules((prev) => prev.filter((r) => r.id !== id));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleEvaluateRules = async () => {
+    try {
+      setEvaluating(true);
+      const res = await api.evaluateAlertRules();
+      setEvalMessage(`Evaluated ${res.evaluated_rules} rule(s); triggered ${res.triggered_alerts} new alert(s).`);
+      await loadAlerts();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setEvaluating(false);
     }
   };
 
@@ -244,6 +303,115 @@ export const AlertsPage: React.FC = () => {
             <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-400 mb-2" />
             <p className="font-semibold text-white">No alerts match the selected criteria</p>
             <p className="text-xs mt-1">Air pollution levels are within operational limits or suppressed under cooldown.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Configurable Smart Pollution Alert Rules */}
+      <div className="glass-card rounded-2xl p-6 border border-emerald-500/20 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <Sliders className="w-5 h-5 text-emerald-500" />
+              Configurable Threshold Rules
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Define custom AQI or pollutant thresholds per city and evaluate them against latest station readings.
+            </p>
+          </div>
+          <button
+            onClick={handleEvaluateRules}
+            disabled={evaluating}
+            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white preserve-white text-xs font-semibold flex items-center gap-2 transition-colors self-start sm:self-auto"
+          >
+            <Play className={`w-3.5 h-3.5 ${evaluating ? 'animate-spin' : ''}`} />
+            {evaluating ? 'Evaluating...' : 'Evaluate Rules Now'}
+          </button>
+        </div>
+
+        {evalMessage && (
+          <div className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-600 dark:text-mint-300 font-medium">
+            {evalMessage}
+          </div>
+        )}
+
+        <form onSubmit={handleCreateRule} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <input
+            type="text"
+            placeholder="Rule name (e.g. Delhi High AQI)"
+            value={ruleName}
+            onChange={(e) => setRuleName(e.target.value)}
+            required
+            className="lg:col-span-2 px-3 py-2 rounded-xl glass-input text-xs"
+          />
+          <input
+            type="text"
+            placeholder="City (blank = all cities)"
+            value={ruleCity}
+            onChange={(e) => setRuleCity(e.target.value)}
+            className="px-3 py-2 rounded-xl glass-input text-xs"
+          />
+          <select
+            value={rulePollutant}
+            onChange={(e) => setRulePollutant(e.target.value)}
+            className="px-3 py-2 rounded-xl glass-input text-xs"
+          >
+            <option value="aqi">AQI</option>
+            <option value="pm25">PM2.5 (µg/m³)</option>
+            <option value="pm10">PM10 (µg/m³)</option>
+            <option value="no2">NO₂ (µg/m³)</option>
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              value={ruleThreshold}
+              onChange={(e) => setRuleThreshold(e.target.value)}
+              className="w-24 px-3 py-2 rounded-xl glass-input text-xs"
+              placeholder="Threshold"
+            />
+            <select
+              value={ruleSeverity}
+              onChange={(e) => setRuleSeverity(e.target.value as 'Info' | 'Warning' | 'Danger' | 'Critical')}
+              className="flex-1 px-2 py-2 rounded-xl glass-input text-xs"
+            >
+              <option value="Warning">Warning</option>
+              <option value="Danger">Danger</option>
+              <option value="Critical">Critical</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white preserve-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            Add Rule
+          </button>
+        </form>
+
+        {rules.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {rules.map((rule) => (
+              <div
+                key={rule.id}
+                className="flex items-center justify-between p-3.5 rounded-xl bg-forest-900/50 border border-emerald-500/20 text-xs"
+              >
+                <div>
+                  <div className="font-semibold text-white">{rule.name}</div>
+                  <div className="text-slate-400 font-mono mt-0.5">
+                    {rule.city_name || 'All Cities'} • {rule.pollutant.toUpperCase()} &ge; {rule.threshold} • {rule.severity}
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleDeleteRule(rule.id)}
+                  className="p-2 rounded-lg text-slate-400 hover:text-rose-500 transition-colors"
+                  title="Delete rule"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>

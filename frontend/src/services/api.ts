@@ -5,6 +5,7 @@ import {
   ForecastData,
   AlertSummary,
   AlertItem,
+  AlertRule,
   StationMapItem,
   ModelMetrics,
   LiveAtmosphericData,
@@ -149,6 +150,43 @@ export const api = {
         is_acknowledged: true,
       };
     }
+  },
+
+  async getAlertRules(): Promise<AlertRule[]> {
+    try {
+      const res = await fetch(`${API_BASE}/alerts/rules`);
+      if (!res.ok) throw new Error('Failed to load alert rules');
+      return await res.json();
+    } catch {
+      return [];
+    }
+  },
+
+  async createAlertRule(payload: {
+    name: string;
+    city_name?: string;
+    pollutant: string;
+    threshold: number;
+    severity: string;
+  }): Promise<AlertRule> {
+    const res = await fetch(`${API_BASE}/alerts/rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to create alert rule');
+    return await res.json();
+  },
+
+  async deleteAlertRule(ruleId: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/alerts/rules/${ruleId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete alert rule');
+  },
+
+  async evaluateAlertRules(): Promise<{ evaluated_rules: number; triggered_alerts: number }> {
+    const res = await fetch(`${API_BASE}/alerts/evaluate`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to evaluate alert rules');
+    return await res.json();
   },
 
   // Map Stations

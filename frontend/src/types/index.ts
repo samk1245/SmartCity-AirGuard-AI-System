@@ -142,6 +142,17 @@ export interface AlertSummary {
   recent_alerts: AlertItem[];
 }
 
+export interface AlertRule {
+  id: number;
+  name: string;
+  city_name?: string | null;
+  pollutant: string;
+  threshold: number;
+  severity: "Info" | "Warning" | "Danger" | "Critical";
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface StationMapItem {
   id: number;
   name: string;
@@ -174,8 +185,25 @@ export interface ModelMetrics {
     baseline_mae?: number;
     baseline_rmse?: number;
     mae_improvement_percent?: number;
+    pm25_mae?: number;
+    pm25_r2?: number;
+    pm10_mae?: number;
+    pm10_r2?: number;
   };
+  pm25_metrics?: {
+    mae: number;
+    rmse: number;
+    r2: number;
+    mape_percent: number;
+  } | null;
+  pm10_metrics?: {
+    mae: number;
+    rmse: number;
+    r2: number;
+    mape_percent: number;
+  } | null;
   features_used: string[];
+  feature_importances?: Array<{ feature: string; importance: number }>;
   actual_vs_predicted_sample: Array<{
     timestamp: string;
     actual: number;
