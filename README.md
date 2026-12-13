@@ -80,9 +80,14 @@ The platform provides comprehensive coverage across **all 28 Indian States and 8
 - **One-Click Export to CSV** for educational, municipal, and journalistic analysis.
 
 ### 🔮 10. Chronological ML Forecasting Engine
-- Trains scikit-learn non-linear regressors (`HistGradientBoostingRegressor`, `RandomForestRegressor`) on chronological historical data.
+- Trains scikit-learn non-linear regressors (`HistGradientBoostingRegressor`, `RandomForestRegressor`) on chronological historical data with leakage-free train-split weather imputation.
+- Trains dedicated AQI, PM2.5, and PM10 models with real **MAE, RMSE, R², and permutation feature importance** evaluation on held-out future horizons.
 - Autoregressive feature engineering with multi-hour lags ($1h, 6h, 12h, 24h$), rolling windows, and cyclical time encodings.
 - Delivers $+1h$ to $+72h$ forecasts with **10th–90th quantile prediction uncertainty intervals**.
+
+### 🔔 11. Configurable Smart Pollution Alerts & Caching
+- User-configurable threshold rules (`GET/POST/DELETE /api/alerts/rules`, `POST /api/alerts/evaluate`) per city and pollutant (`aqi`, `pm25`, `pm10`, `no2`, `so2`, `co`, `o3`) with cooldown suppression.
+- Single-query latest-observation aggregation and in-memory TTL caching (`X-Process-Time-Ms` telemetry header) for low-latency map, scoreboard, and comparison endpoints.
 
 ### 🎛️ 11. "What-If" Policy Simulation Studio
 - Dynamic policy sliders simulating urban interventions:
