@@ -10,8 +10,11 @@ import {
   Volume2,
   VolumeX,
   Menu,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import { City } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { isSoundEnabled, setSoundEnabled, playCyberClick } from '../utils/audioSystem';
 import { NotificationCenter } from './NotificationCenter';
 
@@ -45,6 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleTheme,
   onToggleMobileMenu,
 }) => {
+  const { user, setAuthModalOpen, logout } = useAuth();
   const [soundActive, setSoundActive] = useState<boolean>(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<string>('');
@@ -218,15 +222,34 @@ export const Navbar: React.FC<NavbarProps> = ({
             />
           </div>
 
-          {/* User Profile Pill */}
-          <div className="hidden sm:flex items-center gap-2.5 pl-2 border-l border-emerald-500/20">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-mint-400 flex items-center justify-center text-forest-950 font-bold text-xs shadow-glow-emerald">
-              <User className="w-4 h-4" />
-            </div>
-            <div className="hidden xl:block text-left text-xs">
-              <span className="font-bold text-white block leading-tight">Admin Station</span>
-              <span className="text-[10px] text-mint-300 font-mono font-semibold">CPCB Analyst</span>
-            </div>
+          {/* User Profile / Auth Control */}
+          <div className="flex items-center gap-2 pl-2 border-l border-emerald-500/20">
+            {user ? (
+              <>
+                <div className="w-8 h-8 rounded-xl bg-emerald-600/25 border border-emerald-500/40 flex items-center justify-center text-emerald-300 font-bold text-xs">
+                  <User className="w-4 h-4" />
+                </div>
+                <div className="hidden xl:block text-left text-xs">
+                  <span className="font-bold text-white block leading-tight">{user.full_name}</span>
+                  <span className="text-[10px] text-emerald-400 font-mono font-semibold uppercase">{user.role}</span>
+                </div>
+                <button
+                  onClick={() => logout()}
+                  className="p-2 rounded-xl bg-forest-950/80 hover:bg-rose-950/60 border border-emerald-500/20 text-slate-300 hover:text-rose-300 transition-colors"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => setAuthModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white preserve-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

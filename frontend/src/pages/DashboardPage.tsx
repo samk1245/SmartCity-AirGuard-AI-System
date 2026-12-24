@@ -42,6 +42,7 @@ import { CitySlideShow } from '../components/CitySlideShow';
 import { CinematicHeroSection } from '../components/CinematicHeroSection';
 import { EnvironmentalMetricGrid } from '../components/EnvironmentalMetricGrid';
 import { playCyberClick } from '../utils/audioSystem';
+import { useAuth } from '../context/AuthContext';
 
 interface DashboardPageProps {
   summary: CurrentSummary | null;
@@ -64,27 +65,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [showComparison, setShowComparison] = useState(false);
   const [showExposureModal, setShowExposureModal] = useState(false);
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('airguard_favorites');
-      return saved ? JSON.parse(saved) : ['Delhi', 'Bengaluru', 'Mumbai'];
-    } catch {
-      return ['Delhi', 'Bengaluru', 'Mumbai'];
-    }
-  });
-
-  const toggleFavorite = (city: string) => {
-    if (city === 'All') return;
-    setFavorites((prev) => {
-      const next = prev.includes(city) ? prev.filter((c) => c !== city) : [...prev, city];
-      try {
-        localStorage.setItem('airguard_favorites', JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
+  const { favorites, toggleFavorite } = useAuth();
 
   const formatFreshness = (isoDate?: string) => {
     if (!isoDate) return 'Recently';

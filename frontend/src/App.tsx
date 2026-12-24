@@ -39,8 +39,10 @@ import { ReportsPage } from './pages/ReportsPage';
 
 import { City, CurrentSummary } from './types';
 import { api } from './services/api';
+import { AuthProvider } from './context/AuthContext';
+import { AuthModal } from './components/AuthModal';
 
-export const App: React.FC = () => {
+const AppContent: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [cities, setCities] = useState<City[]>([]);
   const [selectedCity, setSelectedCity] = useState<string>('All');
@@ -403,8 +405,15 @@ export const App: React.FC = () => {
           </div>
         </main>
       </div>
+      <AuthModal cities={cities} />
     </div>
   );
 };
+
+export const App: React.FC = () => (
+  <AuthProvider>
+    <AppContent />
+  </AuthProvider>
+);
 
 export default App;

@@ -34,6 +34,30 @@ import {
 
 const API_BASE = '/api';
 
+const TOKEN_STORAGE_KEY = 'airguard_access_token';
+
+export const getStoredToken = (): string | null => {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const setStoredToken = (token: string | null): void => {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const authHeaders = (): HeadersInit => {
+  const token = getStoredToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 export const api = {
   // Health
   async getHealth() {
@@ -439,5 +463,211 @@ export const api = {
     const res = await fetch(`${API_BASE}/travel/route-analysis?${params.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch travel route analysis');
     return res.json();
-  }
+  },
+
+  // --- Prediction History, Hotspots, Seasonal & Reports ---
+  async getPredictionHistory(stationId: number, limit: number = 48) {
+    const res = await fetch(`${API_BASE}/predictions/history?station_id=${stationId}&limit=${limit}`);
+    if (!res.ok) throw new Error('Failed to fetch prediction history');
+    return res.json();
+  },
+
+  async getHotspots(thresholdAqi: number = 150, limit: number = 15) {
+    const res = await fetch(`${API_BASE}/analytics/hotspots?threshold_aqi=${thresholdAqi}&limit=${limit}`);
+    if (!res.ok) throw new Error('Failed to fetch pollution hotspots');
+    return res.json();
+  },
+
+  async getSeasonalComparison(cityName?: string) {
+    const params = new URLSearchParams();
+    if (cityName && cityName !== 'All') params.append('city_name', cityName);
+    const res = await fetch(`${API_BASE}/analytics/seasonal?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch seasonal comparison');
+    return res.json();
+  },
+
+  getReportExportUrl(cityName: string, reportType: string, format: 'csv' | 'pdf') {
+    const params = new URLSearchParams({
+      city_name: cityName,
+      report_type: reportType,
+      format,
+    });
+    return `${API_BASE}/reports/export?${params.toString()}`;
+  },
+
+  // --- Multi-User Authentication & Personalization ---
+  async register(payload: { email: string; full_name: string; password: string; preferred_city?: string }) {
+    const res = await fetch(`${API_BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Registration failed');
+    setStoredToken(data.access_token);
+    return data;
+  },
+
+  async login(payload: { email: string; password: string }) {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Login failed');
+    setStoredToken(data.access_token);
+    return data;
+  },
+
+  async logout() {
+    try {
+      await fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+    } finally {
+      setStoredToken(null);
+    }
+  },
+
+  async getMe() {
+    const res = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Not authenticated');
+    return res.json();
+  },
+
+  async updateMe(payload: { full_name?: string; preferred_city?: string; alert_aqi_threshold?: number; email_alerts_enabled?: boolean }) {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to update profile');
+    return data;
+  },
+
+  async getUserFavorites() {
+    const res = await fetch(`${API_BASE}/user/favorites`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Failed to load favorites');
+    return res.json();
+  },
+
+  async addUserFavorite(cityName: string) {
+    const res = await fetch(`${API_BASE}/user/favorites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ city_name: cityName }),
+    });
+    if (!res.ok) throw new Error('Failed to save favorite city');
+    return res.json();
+  },
+
+  async removeUserFavorite(cityName: string) {
+    const res = await fetch(`${API_BASE}/user/favorites/${encodeURIComponent(cityName)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to remove favorite city');
+    return res.json();
+  },
+
+  async getUserHistory() {
+    const res = await fetch(`${API_BASE}/user/history`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Failed to load search history');
+    return res.json();
+  },
+
+  async recordUserSearch(query: string, cityName?: string) {
+    const res = await fetch(`${API_BASE}/user/history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ query, city_name: cityName }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  },
+
+  async getUserAlertPreferences() {
+    const res = await fetch(`${API_BASE}/user/alert-preferences`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Failed to load alert preferences');
+    return res.json();
+  },
+
+  async createUserAlertPreference(payload: { city_name: string; pollutant: string; threshold: number; severity: string }) {
+    const res = await fetch(`${API_BASE}/user/alert-preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Failed to save alert preference');
+    return res.json();
+  },
+
+  async deleteUserAlertPreference(prefId: number) {
+    const res = await fetch(`${API_BASE}/user/alert-preferences/${prefId}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to delete alert preference');
+    return res.json();
+  },
+
+  // --- Admin Console (RBAC Protected) ---
+  async getAdminOverview() {
+    const res = await fetch(`${API_BASE}/admin/overview`, { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Admin access required');
+    return data;
+  },
+
+  async getAdminUsers() {
+    const res = await fetch(`${API_BASE}/admin/users`, { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to load users');
+    return data;
+  },
+
+  async updateAdminUser(userId: number, payload: { role?: string; is_active?: boolean }) {
+    const res = await fetch(`${API_BASE}/admin/users/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to update user');
+    return data;
+  },
+
+  async createAdminStation(payload: { city_id: number; name: string; code: string; latitude: number; longitude: number; elevation?: number }) {
+    const res = await fetch(`${API_BASE}/admin/stations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to create station');
+    return data;
+  },
+
+  async updateAdminStation(stationId: number, payload: { is_active?: boolean; name?: string }) {
+    const res = await fetch(`${API_BASE}/admin/stations/${stationId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to update station');
+    return data;
+  },
+
+  async getAdminLogs(level?: string, limit: number = 50) {
+    const params = new URLSearchParams({ limit: limit.toString() });
+    if (level) params.append('level', level);
+    const res = await fetch(`${API_BASE}/admin/logs?${params.toString()}`, { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Failed to load logs');
+    return data;
+  },
 };
