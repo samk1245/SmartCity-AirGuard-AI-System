@@ -272,7 +272,7 @@ docker-compose up --build -d
 
 ## 8. Automated Test Suite
 
-Run the 31-test automated backend verification suite covering CPCB calculations, endpoint routing, Haversine proximity calculations, and health recommendations:
+Run the 45-test automated backend verification suite covering CPCB calculations, multi-user JWT auth & RBAC isolation, 24h/7-day/30-day ML forecasting, hotspots, seasonal comparison, CSV/PDF report exports, and rate limiting:
 
 ```bash
 cd backend
@@ -281,7 +281,7 @@ pytest -v
 
 Expected output:
 ```
-============================= 31 passed in 20.72s =============================
+============================= 45 passed =============================
 ```
 
 Run the frontend TypeScript verification and production build:
@@ -302,14 +302,14 @@ SmartCity-AirGuard-AI-System/
 │       └── ci.yml               # GitHub Actions CI matrix (Py 3.11, 3.12, 3.13, Node 20)
 ├── backend/
 │   ├── app/
-│   │   ├── api/                 # REST endpoints & routing
-│   │   ├── core/                # App configuration & CORS settings
+│   │   ├── api/                 # REST endpoints, JWT auth & RBAC admin routes
+│   │   ├── core/                # Config, security (PBKDF2/JWT), cache & rate limiter
 │   │   ├── db/                  # SQLAlchemy SQLite database & seeds
-│   │   ├── ml/                  # Feature engineering, training & inference
-│   │   ├── models/              # Database ORM models
+│   │   ├── ml/                  # Feature engineering, training & 24h/7d/30d inference
+│   │   ├── models/              # Database ORM models (User, City, Station, Logs)
 │   │   ├── schemas/             # Pydantic validation schemas
-│   │   ├── services/            # CPCB NAQI, India locations, health planner, radar
-│   │   └── tests/               # 31 unit & integration tests
+│   │   ├── services/            # CPCB NAQI, India locations, health, PDF/CSV reports
+│   │   └── tests/               # 45 unit & integration tests
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
