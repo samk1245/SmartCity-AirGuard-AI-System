@@ -7,9 +7,13 @@ import pandas as pd
 import numpy as np
 from sqlalchemy.orm import Session
 from app.db.database import SessionLocal, Base, engine
-from app.models.models import City, Station, AirQualityObservation, AlertRecord
+from app.models.models import (
+    City, Station, AirQualityObservation, AlertRecord,
+    User, UserFavoriteCity, SystemActivityLog
+)
 from app.services.aqi_calculator import calculate_cpcb_aqi, get_aqi_category
 from app.core.config import settings
+from app.core.security import hash_password
 
 # 15 Major Indian Urban Centers and Real Monitoring Stations
 INDIAN_CITIES = [
@@ -809,6 +813,7 @@ def seed_database(days_back: int = 90, force: bool = False):
 
         total_stations = db.query(Station).count()
         total_obs = db.query(AirQualityObservation).count()
+        seed_default_users(db)
         print(f"[Seed] Successfully seeded {total_stations} stations and {total_obs} total observations across India!")
 
     except Exception as e:
@@ -817,6 +822,44 @@ def seed_database(days_back: int = 90, force: bool = False):
         raise
     finally:
         db.close()
+
+
+def seed_default_users(db: Session) -> None:
+    """Idempotently seed default admin and citizen accounts for multi-user RBAC."""
+    admin = db.query(User).filter(User.email == "admin@airguard.ai").first()
+    if admin is None:
+        admin = User(
+            email="admin@airguard.ai",
+            full_name="AirGuard System Administrator",
+            hashed_password=hash_password("Admin@123"),
+            role="admin",
+            is_active=True,
+            preferred_city="Delhi",
+            alert_aqi_threshold=200.0,
+            email_alerts_enabled=True,
+        )
+        db.add(admin)
+        db.flush()
+        db.add(UserFavoriteCity(user_id=admin.id, city_name="Delhi"))
+
+    citizen = db.query(User).filter(User.email == "citizen@airguard.ai").first()
+    if citizen is None:
+        citizen = User(
+            email="citizen@airguard.ai",
+            full_name="Aarav Sharma",
+            hashed_password=hash_password("Citizen@123"),
+            role="citizen",
+            is_active=True,
+            preferred_city="Bengaluru",
+            alert_aqi_threshold=150.0,
+            email_alerts_enabled=True,
+        )
+        db.add(citizen)
+        db.flush()
+        for city_name in ["Delhi", "Mumbai", "Bengaluru"]:
+            db.add(UserFavoriteCity(user_id=citizen.id, city_name=city_name))
+
+    db.commit()
 
 if __name__ == "__main__":
     force_run = "--force" in sys.argv

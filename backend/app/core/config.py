@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GOOGLE_MAPS_API_KEY: str = ""
 
+    # Security & Authentication
+    SECRET_KEY: str = "airguard-dev-secret-key-change-in-production-9f8e7d6c5b4a"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+
+    # Performance & Rate Limiting
+    RATE_LIMIT_PER_MINUTE: int = 180
+    ENABLE_BACKGROUND_REFRESH: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

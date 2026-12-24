@@ -149,3 +149,77 @@ class AlertRule(Base):
     severity = Column(String(20), default="Warning", nullable=False)  # Info, Warning, Danger, Critical
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(180), unique=True, nullable=False, index=True)
+    full_name = Column(String(120), nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    role = Column(String(20), default="citizen", nullable=False, index=True)  # citizen, admin
+    is_active = Column(Boolean, default=True, nullable=False)
+    preferred_city = Column(String(100), default="Delhi")
+    alert_aqi_threshold = Column(Float, default=200.0)
+    email_alerts_enabled = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_login_at = Column(DateTime, nullable=True)
+
+    favorite_cities = relationship("UserFavoriteCity", back_populates="user", cascade="all, delete-orphan")
+    search_history = relationship("UserSearchHistory", back_populates="user", cascade="all, delete-orphan")
+    alert_preferences = relationship("UserAlertPreference", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserFavoriteCity(Base):
+    __tablename__ = "user_favorite_cities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    city_name = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("User", back_populates="favorite_cities")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "city_name", name="uq_user_favorite_city"),
+    )
+
+
+class UserSearchHistory(Base):
+    __tablename__ = "user_search_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    query = Column(String(150), nullable=False)
+    city_name = Column(String(100), nullable=True)
+    searched_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    user = relationship("User", back_populates="search_history")
+
+
+class UserAlertPreference(Base):
+    __tablename__ = "user_alert_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    city_name = Column(String(100), nullable=False)
+    pollutant = Column(String(20), default="aqi", nullable=False)
+    threshold = Column(Float, default=200.0, nullable=False)
+    severity = Column(String(20), default="Warning", nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("User", back_populates="alert_preferences")
+
+
+class SystemActivityLog(Base):
+    __tablename__ = "system_activity_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    level = Column(String(20), default="INFO", nullable=False, index=True)  # INFO, WARNING, ERROR
+    category = Column(String(50), default="SYSTEM", nullable=False, index=True)  # AUTH, ML, ADMIN, API, ALERT
+    actor_email = Column(String(180), nullable=True)
+    action = Column(String(150), nullable=False)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
