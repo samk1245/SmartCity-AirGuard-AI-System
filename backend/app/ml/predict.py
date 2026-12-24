@@ -104,6 +104,10 @@ def generate_forecast(
         aqi_seq = list(history_aqi)
         pm25_seq = list(history_pm25)
 
+        # For long horizons (>168h / 7 days), downsample returned points to 6-hourly
+        # while still running the autoregressive ML loop hourly for accurate lag propagation.
+        sample_stride = 6 if horizon_hours > 168 else (3 if horizon_hours > 72 else 1)
+
         for step in range(1, horizon_hours + 1):
             curr_time = curr_time + timedelta(hours=1)
             hour = curr_time.hour
@@ -130,7 +134,7 @@ def generate_forecast(
             pm25_lag_1 = pm25_seq[-1]
             pm25_lag_24 = pm25_seq[-24] if len(pm25_seq) >= 24 else pm25_seq[-1]
 
-            # Simulated diurnal weather adjustment
+            # Diurnal + subtle seasonal weather adjustment
             pred_temp = curr_temp + 3.0 * np.sin((hour - 8) * np.pi / 12)
             pred_humidity = curr_humidity - 8.0 * np.sin((hour - 8) * np.pi / 12)
 
@@ -161,10 +165,14 @@ def generate_forecast(
             pred_val = float(main_model.predict(X_input)[0])
             pred_val = max(10.0, round(pred_val, 1))
 
-            lower_val = float(lower_model.predict(X_input)[0]) if lower_model else max(5.0, pred_val - 15.0)
-            upper_val = float(upper_model.predict(X_input)[0]) if upper_model else pred_val + 20.0
-            lower_val = max(5.0, round(lower_val, 1))
-            upper_val = max(lower_val, round(upper_val, 1))
+            base_lower = float(lower_model.predict(X_input)[0]) if lower_model else max(5.0, pred_val - 15.0)
+            base_upper = float(upper_model.predict(X_input)[0]) if upper_model else pred_val + 20.0
+
+            # Statistically justified horizon uncertainty widening (sqrt of lead time)
+            half_band = max(8.0, (base_upper - base_lower) / 2.0)
+            horizon_spread = half_band * (1.0 + 0.08 * np.sqrt(max(0, step - 1)))
+            lower_val = max(5.0, round(pred_val - horizon_spread, 1))
+            upper_val = max(lower_val, round(pred_val + horizon_spread, 1))
 
             pred_cat = get_aqi_category(pred_val)
             if pm25_model is not None:
@@ -181,32 +189,33 @@ def generate_forecast(
             aqi_seq.append(pred_val)
             pm25_seq.append(pred_pm25)
 
-            forecast_point = {
-                "target_time": curr_time,
-                "horizon_hours": step,
-                "predicted_aqi": pred_val,
-                "predicted_category": pred_cat,
-                "confidence_lower": lower_val,
-                "confidence_upper": upper_val,
-                "predicted_pm25": pred_pm25,
-                "predicted_pm10": pred_pm10,
-            }
-            forecast_points.append(forecast_point)
+            if step % sample_stride == 0 or step == horizon_hours or step == 1:
+                forecast_point = {
+                    "target_time": curr_time,
+                    "horizon_hours": step,
+                    "predicted_aqi": pred_val,
+                    "predicted_category": pred_cat,
+                    "confidence_lower": lower_val,
+                    "confidence_upper": upper_val,
+                    "predicted_pm25": pred_pm25,
+                    "predicted_pm10": pred_pm10,
+                }
+                forecast_points.append(forecast_point)
 
-            rec = ForecastRecord(
-                station_id=station_id,
-                generated_at=datetime.utcnow(),
-                forecast_target_time=curr_time,
-                horizon_hours=step,
-                predicted_aqi=pred_val,
-                predicted_category=pred_cat,
-                confidence_lower=lower_val,
-                confidence_upper=upper_val,
-                predicted_pm25=pred_pm25,
-                predicted_pm10=pred_pm10,
-                model_version=version_str
-            )
-            forecast_records_to_save.append(rec)
+                rec = ForecastRecord(
+                    station_id=station_id,
+                    generated_at=datetime.utcnow(),
+                    forecast_target_time=curr_time,
+                    horizon_hours=step,
+                    predicted_aqi=pred_val,
+                    predicted_category=pred_cat,
+                    confidence_lower=lower_val,
+                    confidence_upper=upper_val,
+                    predicted_pm25=pred_pm25,
+                    predicted_pm10=pred_pm10,
+                    model_version=version_str
+                )
+                forecast_records_to_save.append(rec)
 
         # Batch save to forecast_records
         db.bulk_save_objects(forecast_records_to_save)

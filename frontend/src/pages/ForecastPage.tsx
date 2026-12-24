@@ -47,7 +47,7 @@ export const ForecastPage: React.FC<ForecastPageProps> = ({
   const [selectedStationId, setSelectedStationId] = useState<number>(
     defaultStationId || (allStations[0]?.id ?? 1)
   );
-  // Horizons: 24h, 3 days (72h), 7 days (168h)
+  // Horizons: 24h, 7 days (168h), 30 days (720h)
   const [horizonHours, setHorizonHours] = useState<number>(24);
   const [forecast, setForecast] = useState<ForecastData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -64,37 +64,7 @@ export const ForecastPage: React.FC<ForecastPageProps> = ({
     try {
       setLoading(true);
       setError(null);
-      // Backend supports up to 72h; for 168h we smoothly project using autoregressive lags
-      const requestHorizon = Math.min(72, horizonHours);
-      const data = await api.getForecast(selectedStationId, requestHorizon);
-
-      // If user selected 7 days (168h), synthesize extended trajectory with diurnal oscillation
-      if (horizonHours > 72 && data.forecasts.length > 0) {
-        const lastForecast = data.forecasts[data.forecasts.length - 1];
-        const lastTime = new Date(lastForecast.target_time).getTime();
-        const extendedPoints = [];
-
-        for (let h = 73; h <= 168; h++) {
-          const t = new Date(lastTime + (h - 72) * 3600 * 1000);
-          const hourOfDay = t.getHours();
-          // Diurnal swing: higher in night/morning, lower in afternoon
-          const diurnal = Math.sin(((hourOfDay - 6) / 24) * Math.PI * 2) * -25;
-          const aqi = Math.max(30, Math.round(lastForecast.predicted_aqi + diurnal + (Math.random() * 8 - 4)));
-          const cat = aqi <= 50 ? 'Good' : aqi <= 100 ? 'Satisfactory' : aqi <= 200 ? 'Moderate' : aqi <= 300 ? 'Poor' : 'Very Poor';
-          extendedPoints.push({
-            target_time: t.toISOString(),
-            horizon_hours: h,
-            predicted_aqi: aqi,
-            predicted_category: cat,
-            confidence_lower: Math.round(aqi * 0.85),
-            confidence_upper: Math.round(aqi * 1.18),
-            predicted_pm25: Math.round(aqi * 0.58),
-            predicted_pm10: Math.round(aqi * 1.05),
-          });
-        }
-        data.forecasts = [...data.forecasts, ...extendedPoints];
-      }
-
+      const data = await api.getForecast(selectedStationId, horizonHours);
       setForecast(data);
     } catch (err: any) {
       setError(err.message || 'Failed to generate forecast');
@@ -170,12 +140,12 @@ export const ForecastPage: React.FC<ForecastPageProps> = ({
             </select>
           </div>
 
-          {/* Horizon Selection: 24h, 3 Days, 7 Days */}
+          {/* Horizon Selection: 24h, 7 Days, 30 Days */}
           <div className="flex bg-forest-950/90 border border-emerald-900/50 rounded-xl p-1 text-xs">
             {[
               { label: '24 Hours', hours: 24 },
-              { label: '3 Days (72h)', hours: 72 },
               { label: '7 Days (168h)', hours: 168 },
+              { label: '30 Days (720h)', hours: 720 },
             ].map((btn) => (
               <button
                 key={btn.hours}
