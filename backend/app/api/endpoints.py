@@ -31,6 +31,7 @@ from app.services.india_locations import get_all_states, get_cities_for_state, s
 from app.services.health_recommendations import get_health_recommendations
 from app.services.atmospheric_inversion_service import calculate_boundary_layer_dynamics
 from app.services.travel_advisor_service import analyze_travel_route
+from app.services.report_service import build_environmental_csv, build_environmental_pdf
 from app.ml.train import train_and_save_model
 from app.ml.predict import generate_forecast, get_latest_model_bundle
 from app.core.config import settings
@@ -268,7 +269,7 @@ async def upload_dataset_csv(
 @router.post("/predictions/forecast", response_model=ForecastResponse, tags=["Forecasting"])
 def forecast_air_quality(
     station_id: int = Query(..., description="Target Monitoring Station ID"),
-    horizon_hours: int = Query(24, ge=1, le=72, description="Forecast horizon (1 to 72 hours ahead)"),
+    horizon_hours: int = Query(24, ge=1, le=720, description="Forecast horizon (1 to 720 hours / 30 days ahead)"),
     db: Session = Depends(get_db)
 ):
     try:
@@ -833,5 +834,187 @@ def get_travel_route_analysis(
         origin_city_name=from_city,
         destination_city_name=to_city
     )
+
+
+# 24. Prediction History
+@router.get("/predictions/history", tags=["Forecasting"])
+def get_prediction_history(
+    station_id: int = Query(..., description="Monitoring Station ID"),
+    limit: int = Query(48, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Retrieve persisted ML forecast records for historical vs predicted auditing."""
+    records = (
+        db.query(ForecastRecord)
+        .filter(ForecastRecord.station_id == station_id)
+        .order_by(ForecastRecord.generated_at.desc(), ForecastRecord.horizon_hours.asc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "station_id": station_id,
+        "count": len(records),
+        "records": [
+            {
+                "id": r.id,
+                "generated_at": r.generated_at.isoformat(),
+                "target_time": r.forecast_target_time.isoformat(),
+                "horizon_hours": r.horizon_hours,
+                "predicted_aqi": r.predicted_aqi,
+                "predicted_category": r.predicted_category,
+                "confidence_lower": r.confidence_lower,
+                "confidence_upper": r.confidence_upper,
+                "predicted_pm25": r.predicted_pm25,
+                "predicted_pm10": r.predicted_pm10,
+                "model_version": r.model_version,
+            }
+            for r in records
+        ],
+    }
+
+
+# 25. Pollution Hotspot Detection & Identification
+@router.get("/analytics/hotspots", tags=["Analytics"])
+def get_pollution_hotspots(
+    threshold_aqi: float = Query(150.0, ge=50, le=450),
+    limit: int = Query(15, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    """Detect and rank active pollution hotspots across monitoring stations."""
+    cache_key = f"hotspots:{threshold_aqi}:{limit}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    stations = db.query(Station).filter(Station.is_active == True).all()
+    latest_map = _get_latest_observations_map(db, [st.id for st in stations])
+    hotspots = []
+
+    for st in stations:
+        latest = latest_map.get(st.id)
+        if not latest or latest.aqi < threshold_aqi:
+            continue
+        pm25 = latest.pm25 or 0.0
+        pm10 = latest.pm10 or 0.0
+        severity_score = round(latest.aqi + (pm25 / 60.0) * 25.0 + (pm10 / 100.0) * 15.0, 1)
+        hotspots.append({
+            "station_id": st.id,
+            "station_name": st.name,
+            "station_code": st.code,
+            "city_name": st.city.name if st.city else "Unknown",
+            "state": st.city.state if st.city else "India",
+            "latitude": st.latitude,
+            "longitude": st.longitude,
+            "aqi": round(latest.aqi, 1),
+            "aqi_category": latest.aqi_category,
+            "primary_pollutant": latest.primary_pollutant,
+            "pm25": latest.pm25,
+            "pm10": latest.pm10,
+            "no2": latest.no2,
+            "severity_score": severity_score,
+            "timestamp": latest.timestamp.isoformat(),
+        })
+
+    hotspots.sort(key=lambda item: item["severity_score"], reverse=True)
+    result = {
+        "threshold_aqi": threshold_aqi,
+        "total_hotspots": len(hotspots),
+        "hotspots": hotspots[:limit],
+    }
+    api_cache.set(cache_key, result, ttl=30.0)
+    return result
+
+
+# 26. Seasonal Pollution Comparison
+@router.get("/analytics/seasonal", tags=["Analytics"])
+def get_seasonal_comparison(
+    city_name: Optional[str] = Query(None, description="Optional city filter"),
+    db: Session = Depends(get_db),
+):
+    """Compare air quality across Indian meteorological seasons (Winter, Summer, Monsoon, Post-Monsoon)."""
+    query = db.query(AirQualityObservation).join(Station)
+    if city_name:
+        query = query.join(City).filter(City.name.ilike(f"%{city_name}%"))
+    rows = query.all()
+
+    seasons = {
+        "Winter (Dec-Feb)": {"months": {12, 1, 2}, "aqi": [], "pm25": [], "pm10": []},
+        "Summer (Mar-May)": {"months": {3, 4, 5}, "aqi": [], "pm25": [], "pm10": []},
+        "Monsoon (Jun-Sep)": {"months": {6, 7, 8, 9}, "aqi": [], "pm25": [], "pm10": []},
+        "Post-Monsoon (Oct-Nov)": {"months": {10, 11}, "aqi": [], "pm25": [], "pm10": []},
+    }
+
+    for r in rows:
+        m = r.timestamp.month
+        for bucket in seasons.values():
+            if m in bucket["months"]:
+                bucket["aqi"].append(r.aqi)
+                if r.pm25 is not None:
+                    bucket["pm25"].append(r.pm25)
+                if r.pm10 is not None:
+                    bucket["pm10"].append(r.pm10)
+                break
+
+    comparison = []
+    for name, bucket in seasons.items():
+        cnt = len(bucket["aqi"])
+        comparison.append({
+            "season": name,
+            "observations": cnt,
+            "avg_aqi": round(sum(bucket["aqi"]) / cnt, 1) if cnt else None,
+            "max_aqi": round(max(bucket["aqi"]), 1) if cnt else None,
+            "avg_pm25": round(sum(bucket["pm25"]) / len(bucket["pm25"]), 1) if bucket["pm25"] else None,
+            "avg_pm10": round(sum(bucket["pm10"]) / len(bucket["pm10"]), 1) if bucket["pm10"] else None,
+        })
+
+    return {
+        "city": city_name or "All India",
+        "seasons": comparison,
+    }
+
+
+# 27. Environmental Compliance Report Export (CSV & PDF)
+@router.get("/reports/export", tags=["Data Integration"])
+def export_environmental_report(
+    city_name: Optional[str] = Query("Delhi", description="Target city"),
+    report_type: str = Query("executive", description="executive, hourly, daily, compliance"),
+    format: str = Query("csv", pattern="^(csv|pdf)$", description="Export format: csv or pdf"),
+    db: Session = Depends(get_db),
+):
+    """Export real historical AQI & pollutant telemetry in CSV or PDF format."""
+    aggregation = "hourly" if report_type == "hourly" else "daily"
+    analytics = get_historical_analytics(
+        db=db,
+        city_name=city_name if city_name and city_name != "All" else None,
+        aggregation=aggregation,
+    )
+    trend_data = analytics.get("trend_data", [])
+    summary_stats = analytics.get("summary_statistics", {})
+    safe_city = (city_name or "All_India").replace(" ", "_")
+
+    if format == "pdf":
+        pdf_bytes = build_environmental_pdf(
+            city_name=city_name or "All India",
+            report_type=report_type,
+            summary_stats=summary_stats,
+            trend_data=trend_data,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename=AirGuard_{safe_city}_{report_type}_report.pdf"},
+        )
+
+    csv_text = build_environmental_csv(
+        city_name=city_name or "All India",
+        report_type=report_type,
+        trend_data=trend_data,
+    )
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=AirGuard_{safe_city}_{report_type}_report.csv"},
+    )
+
 
 

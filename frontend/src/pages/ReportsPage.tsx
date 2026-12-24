@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Download,
@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   FileSpreadsheet
 } from 'lucide-react';
-import { City } from '../types';
+import { City, HistoricalAnalytics } from '../types';
 import { api } from '../services/api';
 import { playCyberClick } from '../utils/audioSystem';
 
@@ -27,14 +27,20 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [reportType, setReportType] = useState<'executive' | 'hourly' | 'daily' | 'compliance'>('executive');
   const [activeCity, setActiveCity] = useState<string>(selectedCity === 'All' ? 'Delhi' : selectedCity);
   const [generating, setGenerating] = useState<boolean>(false);
+  const [analytics, setAnalytics] = useState<HistoricalAnalytics | null>(null);
 
-  // Month days for the Interactive Pollution Calendar
-  const daysInMonth = Array.from({ length: 30 }, (_, i) => {
-    const day = i + 1;
-    // Defensible realistic AQI day values
-    const aqi = Math.round(110 + Math.sin(day * 0.7) * 95 + (day > 20 ? 40 : 0));
+  useEffect(() => {
+    let active = true;
+    api.getHistoricalSummary(undefined, activeCity, 'daily')
+      .then((res) => { if (active) setAnalytics(res); })
+      .catch(() => { if (active) setAnalytics(null); });
+    return () => { active = false; };
+  }, [activeCity]);
+
+  const daysInMonth = (analytics?.trend_data || []).slice(-30).map((d, idx) => {
+    const aqi = Math.round(d.avg_aqi);
     const category = aqi <= 50 ? 'Good' : aqi <= 100 ? 'Satisfactory' : aqi <= 200 ? 'Moderate' : aqi <= 300 ? 'Poor' : 'Very Poor';
-    return { day, aqi, category };
+    return { day: idx + 1, period: d.period, aqi, category };
   });
 
   const getDayColor = (category: string) => {
@@ -47,23 +53,23 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     }
   };
 
-  const handleDownloadCsv = () => {
+  const handleDownload = async (format: 'csv' | 'pdf') => {
     playCyberClick();
     setGenerating(true);
-    setTimeout(() => {
-      const headers = 'Date,City,AQI,Category,PM2.5_ugm3,PM10_ugm3,NO2_ugm3,Status\n';
-      const rows = daysInMonth
-        .map((d) => `2026-11-${d.day.toString().padStart(2, '0')},${activeCity},${d.aqi},${d.category},${(d.aqi * 0.6).toFixed(1)},${(d.aqi * 1.1).toFixed(1)},32.4,CPCB-Verified`)
-        .join('\n');
-      const blob = new Blob([headers + rows], { type: 'text/csv' });
-      const url = window.URL.createObjectURL(blob);
+    try {
+      const url = api.getReportExportUrl(activeCity, reportType, format);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `AirGuard_${activeCity}_${reportType}_environmental_report.csv`;
+      a.href = objUrl;
+      a.download = `AirGuard_${activeCity}_${reportType}_report.${format}`;
       a.click();
-      window.URL.revokeObjectURL(url);
+      window.URL.revokeObjectURL(objUrl);
+    } finally {
       setGenerating(false);
-    }, 600);
+    }
   };
 
   const handlePrint = () => {
@@ -91,19 +97,27 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
         <div className="flex items-center gap-2.5 relative z-10">
           <button
-            onClick={handleDownloadCsv}
+            onClick={() => handleDownload('csv')}
             disabled={generating}
             className="btn-cinematic-emerald px-4 py-2 rounded-xl text-xs flex items-center gap-2 shadow-glow-emerald"
           >
             <Download className="w-4 h-4" />
-            <span>{generating ? 'Exporting...' : 'Export CSV File'}</span>
+            <span>{generating ? 'Exporting...' : 'Export CSV'}</span>
+          </button>
+          <button
+            onClick={() => handleDownload('pdf')}
+            disabled={generating}
+            className="btn-cinematic-emerald px-4 py-2 rounded-xl text-xs flex items-center gap-2"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{generating ? 'Exporting...' : 'Export PDF'}</span>
           </button>
           <button
             onClick={handlePrint}
             className="btn-cinematic-glass px-4 py-2 rounded-xl text-xs flex items-center gap-2 hover:text-mint-300"
           >
             <Printer className="w-4 h-4" />
-            <span>Print Report View</span>
+            <span>Print View</span>
           </button>
         </div>
       </div>
