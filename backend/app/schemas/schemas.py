@@ -80,6 +80,10 @@ class HistoricalSummaryPoint(BaseModel):
     avg_pm25: Optional[float] = None
     avg_pm10: Optional[float] = None
     avg_no2: Optional[float] = None
+    avg_so2: Optional[float] = None
+    avg_co: Optional[float] = None
+    avg_o3: Optional[float] = None
+    avg_wind: Optional[float] = None
     sample_count: int
 
 class CorrelationMatrix(BaseModel):
@@ -96,6 +100,9 @@ class HistoricalAnalyticsResponse(BaseModel):
     trend_data: List[HistoricalSummaryPoint]
     correlations: Optional[CorrelationMatrix] = None
     seasonal_highs: List[Dict[str, Any]] = []
+    data_sources: Dict[str, int] = {}
+    compliance_summary: Optional[Dict[str, Any]] = None
+    trend_summary: Optional[Dict[str, Any]] = None
 
 # Predictions & Forecasts
 class ForecastPoint(BaseModel):
@@ -151,7 +158,12 @@ class AlertItem(BaseModel):
     measured_value: float
     threshold_value: float
     message: str
+    health_recommendation: Optional[str] = None
     triggered_at: datetime
+    is_read: Optional[bool] = False
+    read_at: Optional[datetime] = None
+    is_dismissed: Optional[bool] = False
+    dismissed_at: Optional[datetime] = None
     is_acknowledged: bool
     acknowledged_at: Optional[datetime] = None
 

@@ -70,7 +70,32 @@ export interface TrendPoint {
   avg_pm25?: number;
   avg_pm10?: number;
   avg_no2?: number;
+  avg_so2?: number;
+  avg_co?: number;
+  avg_o3?: number;
+  avg_wind?: number;
   sample_count: number;
+}
+
+export interface ComplianceSummary {
+  total_days: number;
+  clean_air_days: number;
+  clean_air_percent: number;
+  pm25_exceed_days: number;
+  pm10_exceed_days: number;
+  pm25_ceiling: number;
+  pm10_ceiling: number;
+}
+
+export interface TrendSummary {
+  direction: 'improving' | 'worsening' | 'stable';
+  change_percent: number;
+  first_half_avg_aqi: number;
+  second_half_avg_aqi: number;
+  peak_period: string;
+  peak_avg_aqi: number;
+  cleanest_period: string;
+  cleanest_avg_aqi: number;
 }
 
 export interface HistoricalAnalytics {
@@ -88,10 +113,13 @@ export interface HistoricalAnalytics {
   seasonal_highs: Array<{
     timestamp: string;
     aqi: number;
-    pm25: number;
-    pm10: number;
+    pm25: number | null;
+    pm10: number | null;
     dominant: string;
   }>;
+  data_sources?: Record<string, number>;
+  compliance_summary?: ComplianceSummary | null;
+  trend_summary?: TrendSummary | null;
 }
 
 export interface ForecastPoint {
@@ -130,9 +158,23 @@ export interface AlertItem {
   measured_value: number;
   threshold_value: number;
   message: string;
+  health_recommendation?: string | null;
   triggered_at: string;
+  is_read?: boolean;
+  read_at?: string | null;
+  is_dismissed?: boolean;
+  dismissed_at?: string | null;
   is_acknowledged: boolean;
   acknowledged_at?: string;
+}
+
+export interface NotificationStatus {
+  email_configured: boolean;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  from_email?: string | null;
+  default_recipients_count: number;
+  note: string;
 }
 
 export interface AlertSummary {
@@ -185,6 +227,13 @@ export interface ModelMetrics {
     baseline_mae?: number;
     baseline_rmse?: number;
     mae_improvement_percent?: number;
+    persistence_lag1_mae?: number;
+    persistence_lag1_rmse?: number;
+    persistence_lag1_r2?: number;
+    vs_lag1_improvement_percent?: number;
+    persistence_lag24_mae?: number;
+    persistence_lag24_rmse?: number;
+    vs_lag24_improvement_percent?: number;
     pm25_mae?: number;
     pm25_r2?: number;
     pm10_mae?: number;
@@ -204,6 +253,20 @@ export interface ModelMetrics {
   } | null;
   features_used: string[];
   feature_importances?: Array<{ feature: string; importance: number }>;
+  residuals_summary?: {
+    mean_bias: number;
+    std_error: number;
+    p50_abs_error: number;
+    p90_abs_error: number;
+    p95_abs_error: number;
+  } | null;
+  residual_histogram?: Array<{
+    bucket: string;
+    count: number;
+    min_err: number;
+    max_err: number;
+  }>;
+  data_quality?: Record<string, any> | null;
   actual_vs_predicted_sample: Array<{
     timestamp: string;
     actual: number;
@@ -212,6 +275,76 @@ export interface ModelMetrics {
     upper: number;
   }>;
   is_active: boolean;
+}
+
+export interface ModelVersionItem {
+  id: number;
+  model_name: string;
+  version: string;
+  target_variable: string;
+  trained_at: string | null;
+  train_samples: number;
+  test_samples: number;
+  metrics: Record<string, number>;
+  file_exists: boolean;
+  is_active: boolean;
+}
+
+export interface PredictionAuditResponse {
+  station_id: number;
+  matched_count: number;
+  metrics: { mae: number; rmse: number; mean_bias: number } | null;
+  points: Array<{
+    timestamp: string;
+    horizon_hours: number;
+    actual_aqi: number;
+    predicted_aqi: number;
+    error: number;
+    abs_error: number;
+    confidence_lower?: number;
+    confidence_upper?: number;
+    model_version: string;
+  }>;
+}
+
+export interface HotspotItem {
+  station_id: number;
+  station_name: string;
+  station_code: string;
+  city_name: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  aqi: number;
+  aqi_category: string;
+  primary_pollutant: string;
+  pm25: number | null;
+  pm10: number | null;
+  no2: number | null;
+  severity_score: number;
+  timestamp: string;
+}
+
+export interface StateAnalyticsItem {
+  state: string;
+  city_count: number;
+  cities: string[];
+  station_count: number;
+  avg_aqi: number;
+  min_aqi: number;
+  max_aqi: number;
+  avg_pm25: number | null;
+  avg_pm10: number | null;
+  avg_no2: number | null;
+  category: string;
+  last_updated: string;
+}
+
+export interface CityComparisonHistoryResponse {
+  cities: string[];
+  aggregation: string;
+  periods_count: number;
+  timeline: Array<Record<string, string | number | null>>;
 }
 
 export interface LiveAtmosphericData {
@@ -362,6 +495,14 @@ export interface ThresholdReferenceItem {
   badge: string;
 }
 
+export interface BestOutdoorWindow {
+  target_time: string;
+  horizon_hours: number;
+  predicted_aqi: number;
+  predicted_category: string;
+  suitability: string;
+}
+
 export interface HealthRecommendationResponse {
   aqi: number;
   category: string;
@@ -377,6 +518,7 @@ export interface HealthRecommendationResponse {
   pollutant_specific_note: string;
   activity_recommendations: ActivityItem[];
   vulnerable_groups: VulnerableGroupItem[];
+  best_outdoor_windows?: BestOutdoorWindow[];
   threshold_reference: ThresholdReferenceItem[];
   disclaimer: string;
   source: string;
@@ -440,6 +582,14 @@ export interface CityComparisonItem {
   available: boolean;
   station_count?: number;
   average_aqi?: number;
+  avg_pm25?: number | null;
+  avg_pm10?: number | null;
+  avg_no2?: number | null;
+  avg_so2?: number | null;
+  avg_co?: number | null;
+  avg_o3?: number | null;
+  avg_temperature?: number | null;
+  avg_humidity?: number | null;
   category?: string;
   stations?: CityComparisonStation[];
   error?: string;

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.rate_limit import rate_limiter
 from app.db.database import engine, Base, SessionLocal
+from app.db.migrations import ensure_schema_migrations
 from app.api.endpoints import router as api_router
 from app.api.auth_endpoints import router as auth_router
 from app.api.admin_endpoints import router as admin_router
@@ -23,8 +24,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("airguard")
 
-# Ensure database schema tables exist on import
+# Ensure database schema tables and migrated columns exist on import
 Base.metadata.create_all(bind=engine)
+ensure_schema_migrations(engine)
 
 
 async def _background_alert_monitor():

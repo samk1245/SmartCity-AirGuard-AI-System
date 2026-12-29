@@ -21,11 +21,17 @@ from app.schemas.schemas import (
     MapStationListResponse, StationMapItem
 )
 from app.services.aqi_calculator import get_aqi_category
-from app.services.analytics_service import get_historical_analytics
+from app.services.analytics_service import (
+    get_historical_analytics,
+    get_state_analytics,
+    compare_cities_history,
+)
 from app.services.alert_service import (
     get_alerts_list, acknowledge_alert,
+    mark_alert_read, dismiss_alert, mark_all_alerts_read,
     list_alert_rules, create_alert_rule, delete_alert_rule, evaluate_alert_rules,
 )
+from app.services.email_service import get_email_service_status
 from app.services.dataset_service import validate_and_import_csv
 from app.services.india_locations import get_all_states, get_cities_for_state, search_cities_india, get_state_summary
 from app.services.health_recommendations import get_health_recommendations
@@ -33,7 +39,13 @@ from app.services.atmospheric_inversion_service import calculate_boundary_layer_
 from app.services.travel_advisor_service import analyze_travel_route
 from app.services.report_service import build_environmental_csv, build_environmental_pdf
 from app.ml.train import train_and_save_model
-from app.ml.predict import generate_forecast, get_latest_model_bundle
+from app.ml.predict import (
+    generate_forecast,
+    get_latest_model_bundle,
+    list_model_versions,
+    activate_model_version,
+    audit_forecasts_vs_actuals,
+)
 from app.core.config import settings
 from app.core.cache import api_cache
 
@@ -303,17 +315,23 @@ def get_model_metrics(db: Session = Depends(get_db)):
     metrics = json.loads(meta.metrics_json)
     features = json.loads(meta.features_json)
 
-    # Fetch last 60 actual vs predicted points & feature importances from active bundle
-    bundle = get_latest_model_bundle()
+    # Fetch last 60 actual vs predicted points, feature importances & residual diagnostics from active bundle
+    bundle = get_latest_model_bundle(db)
     sample_points = []
     feature_importances = []
     pm25_metrics = None
     pm10_metrics = None
+    residuals_summary = None
+    residual_histogram = []
+    data_quality = None
     if bundle:
         sample_points = bundle.get("actual_vs_predicted_sample", [])
         feature_importances = bundle.get("feature_importances", [])
         pm25_metrics = bundle.get("pm25_metrics")
         pm10_metrics = bundle.get("pm10_metrics")
+        residuals_summary = bundle.get("residuals_summary")
+        residual_histogram = bundle.get("residual_histogram", [])
+        data_quality = bundle.get("data_quality")
 
     return {
         "model_name": meta.model_name,
@@ -327,9 +345,28 @@ def get_model_metrics(db: Session = Depends(get_db)):
         "pm10_metrics": pm10_metrics,
         "features_used": features,
         "feature_importances": feature_importances,
+        "residuals_summary": residuals_summary,
+        "residual_histogram": residual_histogram,
+        "data_quality": data_quality,
         "actual_vs_predicted_sample": sample_points,
         "is_active": meta.is_active
     }
+
+
+@router.get("/models/versions", tags=["Machine Learning"])
+def get_model_versions(db: Session = Depends(get_db)):
+    """List all trained ML model versions with validation metrics."""
+    versions = list_model_versions(db)
+    return {"total": len(versions), "versions": versions}
+
+
+@router.post("/models/activate/{version}", tags=["Machine Learning"])
+def activate_model_version_endpoint(version: str, db: Session = Depends(get_db)):
+    """Activate a specific saved ML model version for serving forecasts."""
+    try:
+        return activate_model_version(db, version)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 # 10. Alerts Center
 @router.get("/alerts", response_model=AlertSummary, tags=["Alerts"])
@@ -338,6 +375,8 @@ def get_alerts(
     station_id: Optional[int] = None,
     severity: Optional[str] = None,
     is_acknowledged: Optional[bool] = None,
+    is_read: Optional[bool] = None,
+    include_dismissed: bool = False,
     limit: int = 50,
     db: Session = Depends(get_db)
 ):
@@ -347,12 +386,27 @@ def get_alerts(
         city_name=city_name,
         severity=severity,
         is_acknowledged=is_acknowledged,
+        is_read=is_read,
+        include_dismissed=include_dismissed,
         limit=limit
     )
 
-    unread_count = db.query(AlertRecord).filter(AlertRecord.is_acknowledged == False).count()
-    critical_count = db.query(AlertRecord).filter(AlertRecord.severity == "Critical", AlertRecord.is_acknowledged == False).count()
-    warning_count = db.query(AlertRecord).filter(AlertRecord.severity == "Warning", AlertRecord.is_acknowledged == False).count()
+    active_filter = (AlertRecord.is_dismissed == False) | (AlertRecord.is_dismissed == None)
+    unread_count = (
+        db.query(AlertRecord)
+        .filter(active_filter, (AlertRecord.is_read == False) | (AlertRecord.is_read == None))
+        .count()
+    )
+    critical_count = (
+        db.query(AlertRecord)
+        .filter(active_filter, AlertRecord.severity == "Critical", AlertRecord.is_acknowledged == False)
+        .count()
+    )
+    warning_count = (
+        db.query(AlertRecord)
+        .filter(active_filter, AlertRecord.severity == "Warning", AlertRecord.is_acknowledged == False)
+        .count()
+    )
 
     return AlertSummary(
         total_unread=unread_count,
@@ -367,6 +421,34 @@ def acknowledge_alert_endpoint(alert_id: int, db: Session = Depends(get_db)):
     if not alert:
         raise HTTPException(status_code=404, detail="Alert record not found.")
     return AlertItem.model_validate(alert)
+
+
+@router.patch("/alerts/{alert_id}/read", response_model=AlertItem, tags=["Alerts"])
+def mark_alert_read_endpoint(alert_id: int, db: Session = Depends(get_db)):
+    alert = mark_alert_read(db=db, alert_id=alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert record not found.")
+    return AlertItem.model_validate(alert)
+
+
+@router.patch("/alerts/{alert_id}/dismiss", response_model=AlertItem, tags=["Alerts"])
+def dismiss_alert_endpoint(alert_id: int, db: Session = Depends(get_db)):
+    alert = dismiss_alert(db=db, alert_id=alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert record not found.")
+    return AlertItem.model_validate(alert)
+
+
+@router.post("/alerts/mark-all-read", tags=["Alerts"])
+def mark_all_alerts_read_endpoint(db: Session = Depends(get_db)):
+    updated = mark_all_alerts_read(db)
+    return {"marked_read": updated}
+
+
+@router.get("/alerts/notification-status", tags=["Alerts"])
+def get_notification_status():
+    """Return honest configuration status for optional SMTP email alert notifications."""
+    return get_email_service_status()
 
 
 @router.get("/alerts/rules", response_model=List[AlertRuleResponse], tags=["Alerts"])
@@ -597,11 +679,21 @@ def get_environmental_health_guidance(
     temperature: Optional[float] = Query(None, description="Temperature in Celsius"),
     humidity: Optional[float] = Query(None, description="Relative humidity %"),
     wind_speed: Optional[float] = Query(None, description="Wind speed in km/h"),
+    station_id: Optional[int] = Query(None, description="Optional station ID to compute best outdoor windows from ML forecast"),
+    db: Session = Depends(get_db),
 ):
     """
     Generate evidence-based health recommendations, outdoor activity guidance,
     and vulnerable group advisories according to CPCB NAQI thresholds.
     """
+    forecast_points = None
+    if station_id is not None:
+        try:
+            fc = generate_forecast(station_id=station_id, horizon_hours=24, db=db)
+            forecast_points = fc.get("forecasts", [])
+        except Exception:
+            forecast_points = None
+
     return get_health_recommendations(
         aqi=aqi,
         category=category,
@@ -609,6 +701,28 @@ def get_environmental_health_guidance(
         temperature=temperature,
         humidity=humidity,
         wind_speed=wind_speed,
+        forecast_points=forecast_points,
+    )
+
+
+@router.get("/air-quality/compare/history", tags=["Air Quality"])
+def compare_locations_history(
+    cities: str = Query(..., description="Comma-separated city names (max 5)"),
+    aggregation: str = Query("daily", pattern="^(hourly|daily|weekly|monthly)$"),
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
+    db: Session = Depends(get_db),
+):
+    """Compare aligned historical AQI and PM2.5 trends across multiple cities."""
+    city_list = [c.strip() for c in cities.split(",") if c.strip()][:5]
+    if not city_list:
+        raise HTTPException(status_code=400, detail="Provide at least one city name.")
+    return compare_cities_history(
+        db=db,
+        city_names=city_list,
+        aggregation=aggregation,
+        start_date=start_date,
+        end_date=end_date,
     )
 
 
@@ -973,23 +1087,89 @@ def get_seasonal_comparison(
     }
 
 
+@router.get("/predictions/audit", tags=["Forecasting"])
+def audit_station_predictions(
+    station_id: int = Query(..., description="Monitoring Station ID"),
+    limit: int = Query(48, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Compare persisted ML predictions against actual observations at matching timestamps."""
+    return audit_forecasts_vs_actuals(db=db, station_id=station_id, limit=limit)
+
+
+@router.get("/analytics/states", tags=["Analytics"])
+def get_state_wise_analytics(db: Session = Depends(get_db)):
+    """Aggregate latest station telemetry into state-wise pollution comparisons across India."""
+    cache_key = "state_analytics"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    result = get_state_analytics(db)
+    api_cache.set(cache_key, result, ttl=30.0)
+    return result
+
+
 # 27. Environmental Compliance Report Export (CSV & PDF)
 @router.get("/reports/export", tags=["Data Integration"])
 def export_environmental_report(
     city_name: Optional[str] = Query("Delhi", description="Target city"),
     report_type: str = Query("executive", description="executive, hourly, daily, compliance"),
     format: str = Query("csv", pattern="^(csv|pdf)$", description="Export format: csv or pdf"),
+    start_date: Optional[datetime] = Query(None, description="Optional start date filter"),
+    end_date: Optional[datetime] = Query(None, description="Optional end date filter"),
+    cities: Optional[str] = Query(None, description="Optional comma-separated cities for comparison section"),
     db: Session = Depends(get_db),
 ):
-    """Export real historical AQI & pollutant telemetry in CSV or PDF format."""
+    """Export real historical AQI & pollutant telemetry in CSV or PDF format with optional date range & comparison."""
     aggregation = "hourly" if report_type == "hourly" else "daily"
+    target_city = city_name if city_name and city_name != "All" else None
     analytics = get_historical_analytics(
         db=db,
-        city_name=city_name if city_name and city_name != "All" else None,
+        city_name=target_city,
+        start_date=start_date,
+        end_date=end_date,
         aggregation=aggregation,
     )
     trend_data = analytics.get("trend_data", [])
     summary_stats = analytics.get("summary_statistics", {})
+    compliance_summary = analytics.get("compliance_summary")
+    trend_summary = analytics.get("trend_summary")
+    data_sources = analytics.get("data_sources")
+
+    date_range_label = None
+    if start_date or end_date:
+        s_txt = start_date.strftime("%Y-%m-%d") if start_date else "Earliest"
+        e_txt = end_date.strftime("%Y-%m-%d") if end_date else "Latest"
+        date_range_label = f"{s_txt} to {e_txt}"
+
+    city_comparisons = None
+    if cities:
+        cmp_list = [c.strip() for c in cities.split(",") if c.strip()][:5]
+        if cmp_list:
+            cmp_rows = []
+            for cname in cmp_list:
+                sts = db.query(Station).join(City).filter(City.name.ilike(f"%{cname}%"), Station.is_active == True).all()
+                if not sts:
+                    continue
+                lmap = _get_latest_observations_map(db, [s.id for s in sts])
+                obs_list = [lmap[s.id] for s in sts if s.id in lmap]
+                if not obs_list:
+                    continue
+                avg_a = sum(o.aqi for o in obs_list) / len(obs_list)
+                def _af(field):
+                    vs = [getattr(o, field) for o in obs_list if getattr(o, field) is not None]
+                    return round(sum(vs) / len(vs), 1) if vs else None
+                cmp_rows.append({
+                    "city": sts[0].city.name if sts[0].city else cname,
+                    "state": sts[0].city.state if sts[0].city else "",
+                    "average_aqi": round(avg_a, 1),
+                    "avg_pm25": _af("pm25"),
+                    "avg_pm10": _af("pm10"),
+                    "avg_no2": _af("no2"),
+                    "category": get_aqi_category(avg_a),
+                })
+            city_comparisons = cmp_rows or None
+
     safe_city = (city_name or "All_India").replace(" ", "_")
 
     if format == "pdf":
@@ -998,6 +1178,11 @@ def export_environmental_report(
             report_type=report_type,
             summary_stats=summary_stats,
             trend_data=trend_data,
+            date_range_label=date_range_label,
+            compliance_summary=compliance_summary,
+            trend_summary=trend_summary,
+            city_comparisons=city_comparisons,
+            data_sources=data_sources,
         )
         return Response(
             content=pdf_bytes,
@@ -1009,6 +1194,7 @@ def export_environmental_report(
         city_name=city_name or "All India",
         report_type=report_type,
         trend_data=trend_data,
+        city_comparisons=city_comparisons,
     )
     return Response(
         content=csv_text,

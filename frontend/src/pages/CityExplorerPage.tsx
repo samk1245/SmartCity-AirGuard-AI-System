@@ -11,8 +11,17 @@ import {
   BarChart2,
   Sparkles
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
 import { api } from '../services/api';
-import { StateSummary, StateCityInfo, IndiaCitySearchResult } from '../types';
+import { StateSummary, StateCityInfo, IndiaCitySearchResult, StateAnalyticsItem } from '../types';
 
 interface CityExplorerPageProps {
   onSelectCity: (cityName: string) => void;
@@ -26,6 +35,7 @@ export const CityExplorerPage: React.FC<CityExplorerPageProps> = ({
   onNavigateToStreetView
 }) => {
   const [states, setStates] = useState<StateSummary[]>([]);
+  const [stateAnalytics, setStateAnalytics] = useState<StateAnalyticsItem[]>([]);
   const [selectedState, setSelectedState] = useState<string>('Delhi');
   const [stateCities, setStateCities] = useState<StateCityInfo[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -39,8 +49,12 @@ export const CityExplorerPage: React.FC<CityExplorerPageProps> = ({
     const fetchStates = async () => {
       try {
         setLoadingStates(true);
-        const res = await api.getStates();
+        const [res, saRes] = await Promise.all([
+          api.getStates(),
+          api.getStateAnalytics().catch(() => ({ states: [] })),
+        ]);
         setStates(res.states);
+        setStateAnalytics(saRes.states || []);
       } catch (err) {
         console.error('Failed to load Indian states:', err);
       } finally {
@@ -117,7 +131,9 @@ export const CityExplorerPage: React.FC<CityExplorerPageProps> = ({
             </div>
             <div className="px-4 py-2.5 rounded-xl bg-forest-900/90 border border-emerald-900/60 text-center">
               <span className="block text-xs text-forest-300 uppercase font-semibold">Monitored Hubs</span>
-              <span className="text-xl font-black text-mint-400">65+</span>
+              <span className="text-xl font-black text-mint-400">
+                {states.reduce((s, st) => s + st.monitored_cities, 0) || '—'}
+              </span>
             </div>
           </div>
         </div>
@@ -144,6 +160,27 @@ export const CityExplorerPage: React.FC<CityExplorerPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* State-wise Pollution Comparison Chart */}
+      {stateAnalytics.length > 0 && (
+        <div className="p-6 rounded-2xl glass-panel border border-emerald-500/20 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-white">State-Wise Air Quality Comparison</h2>
+            <p className="text-xs text-slate-400">Average latest AQI across {stateAnalytics.length} monitored Indian states and Union Territories.</p>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stateAnalytics.slice(0, 14)}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
+                <XAxis dataKey="state" stroke="#64748b" fontSize={10} angle={-20} textAnchor="end" height={52} />
+                <YAxis stroke="#64748b" fontSize={11} />
+                <Tooltip />
+                <Bar dataKey="avg_aqi" name="Avg AQI" fill="#0F6E4A" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
 
       {/* Search Results Mode */}
       {isSearching && searchQuery.trim().length >= 2 ? (

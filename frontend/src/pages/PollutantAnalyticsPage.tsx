@@ -1,15 +1,8 @@
 import React, { useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
-  Wind,
-  Thermometer,
-  Droplets,
-  Info,
   ShieldAlert,
   Flame,
-  CheckCircle,
-  HelpCircle
 } from 'lucide-react';
 import {
   BarChart,
@@ -24,7 +17,7 @@ import {
   PolarGrid,
   PolarAngleAxis,
   PolarRadiusAxis,
-  Radar
+  Radar,
 } from 'recharts';
 import { CurrentSummary } from '../types';
 
@@ -34,7 +27,7 @@ interface PollutantAnalyticsPageProps {
 }
 
 interface PollutantSpec {
-  id: string;
+  id: 'pm25' | 'pm10' | 'no2' | 'so2' | 'co' | 'o3';
   name: string;
   chemicalFormula: string;
   unit: string;
@@ -43,7 +36,6 @@ interface PollutantSpec {
   description: string;
   primarySources: string[];
   healthImpacts: string[];
-  color: string;
 }
 
 const POLLUTANT_SPECS: PollutantSpec[] = [
@@ -54,10 +46,9 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'µg/m³',
     cpcbStandard24h: 60,
     whoStandard24h: 15,
-    description: 'Microscopic solid particles and liquid droplets suspended in air with aerodynamic diameters ≤ 2.5 µm. They penetrate deep into lung alveoli and systemic blood circulation.',
-    primarySources: ['Vehicular exhaust combustion', 'Thermal power generation', 'Biomass & crop stubble burning', 'Secondary sulfate/nitrate formation'],
+    description: 'Microscopic particles with diameters ≤ 2.5 µm that penetrate deeply into lung alveoli and systemic circulation.',
+    primarySources: ['Vehicular exhaust combustion', 'Thermal power generation', 'Biomass & crop stubble burning', 'Secondary sulfate/nitrate aerosols'],
     healthImpacts: ['Cardiovascular ischemic disease', 'Acute asthma flare-ups', 'Chronic bronchitis & COPD', 'Elevated infant pulmonary vulnerability'],
-    color: '#06b6d4'
   },
   {
     id: 'pm10',
@@ -66,10 +57,9 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'µg/m³',
     cpcbStandard24h: 100,
     whoStandard24h: 45,
-    description: 'Coarse inhalable particles with diameters ≤ 10 µm that deposit primarily in upper bronchial tracts and trachea.',
-    primarySources: ['Construction dust & unpaved roads', 'Crushing & grinding operations', 'Windblown agricultural topsoil', 'Mechanical industrial wear'],
-    healthImpacts: ['Nasal & pharyngeal irritation', 'Persistent tracheobronchial coughing', 'Exacerbation of chronic respiratory disease', 'Mucosal inflammation'],
-    color: '#f59e0b'
+    description: 'Coarse inhalable particles ≤ 10 µm that deposit primarily in upper bronchial tracts.',
+    primarySources: ['Construction dust & unpaved roads', 'Crushing & grinding operations', 'Windblown soil', 'Industrial wear'],
+    healthImpacts: ['Nasal & pharyngeal irritation', 'Persistent coughing', 'Aggravation of chronic respiratory disease', 'Mucosal inflammation'],
   },
   {
     id: 'no2',
@@ -78,10 +68,9 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'µg/m³',
     cpcbStandard24h: 80,
     whoStandard24h: 25,
-    description: 'Pungent reddish-brown gas formed during high-temperature fuel combustion. Key precursor to photochemical ground-level ozone formation.',
-    primarySources: ['Diesel and gasoline vehicular motors', 'Industrial power boilers', 'Thermal combustion engines', 'Metal refining kilns'],
-    healthImpacts: ['Airway inflammation & bronchospasm', 'Increased susceptibility to viral lung infections', 'Childhood asthma onset', 'Reduced forced expiratory lung capacity'],
-    color: '#ef4444'
+    description: 'Reddish-brown gas formed during high-temperature fuel combustion and a precursor to ground-level ozone.',
+    primarySources: ['Diesel and gasoline vehicles', 'Industrial boilers', 'Thermal power engines', 'Metal refining kilns'],
+    healthImpacts: ['Airway inflammation', 'Increased lung infection susceptibility', 'Childhood asthma onset', 'Reduced expiratory lung capacity'],
   },
   {
     id: 'so2',
@@ -90,10 +79,9 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'µg/m³',
     cpcbStandard24h: 80,
     whoStandard24h: 40,
-    description: 'Corrosive gas produced from the burning of sulfur-containing fossil fuels like coal and crude oil. Contributes to secondary aerosol formation and acid rain.',
-    primarySources: ['Coal-fired power stations', 'Oil refineries & chemical plants', 'Smelting of mineral ores', 'Heavy industrial furnaces'],
-    healthImpacts: ['Acute bronchoconstriction within minutes for asthmatics', 'Eye stinging & mucosal irritation', 'Cardiovascular hospital admissions', 'Chronic obstructive airway decline'],
-    color: '#8b5cf6'
+    description: 'Corrosive gas produced by burning sulfur-containing coal and oil; drives secondary aerosol formation.',
+    primarySources: ['Coal-fired power stations', 'Refineries & chemical plants', 'Ore smelting', 'Heavy industrial furnaces'],
+    healthImpacts: ['Acute bronchoconstriction in asthmatics', 'Eye & mucosal irritation', 'Cardiovascular strain', 'Obstructive airway decline'],
   },
   {
     id: 'co',
@@ -102,10 +90,9 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'mg/m³',
     cpcbStandard24h: 2.0,
     whoStandard24h: 4.0,
-    description: 'Colorless, odorless, toxic gas generated by incomplete combustion of carbonaceous hydrocarbons in restricted oxygen environments.',
-    primarySources: ['Idling vehicles in dense urban jams', 'Biomass cooking stoves', 'Defective gas boilers & heaters', 'Charcoal & refuse smoldering'],
-    healthImpacts: ['Forms carboxyhemoglobin (COHb), starving tissues of oxygen', 'Impaired psychomotor reflexes & confusion', 'Severe risk for ischemic angina patients', 'Fetal developmental hypoxemia'],
-    color: '#10b981'
+    description: 'Colorless, odorless gas produced by incomplete combustion of carbon-based fuels.',
+    primarySources: ['Idling vehicles in congestion', 'Biomass cooking stoves', 'Defective boilers & heaters', 'Refuse smoldering'],
+    healthImpacts: ['Reduces blood oxygen transport (COHb)', 'Dizziness & impaired reflexes', 'Ischemic angina risk', 'Fetal hypoxemia'],
   },
   {
     id: 'o3',
@@ -114,107 +101,82 @@ const POLLUTANT_SPECS: PollutantSpec[] = [
     unit: 'µg/m³',
     cpcbStandard24h: 100,
     whoStandard24h: 100,
-    description: 'Secondary photochemical oxidant generated by atmospheric chemical reactions between NOx and VOCs in the presence of intense solar UV radiation.',
-    primarySources: ['Secondary atmospheric reaction in sunlight', 'Chemical solvents & paint evaporation', 'Gasoline fueling vapors', 'Industrial VOC emissions'],
-    healthImpacts: ['Direct oxidation and scarring of lung alveolar lining', 'Severe chest pain on deep inspiration', 'Aggravation of emphysema & asthma', 'Permanent lung elasticity reduction'],
-    color: '#ec4899'
+    description: 'Secondary photochemical oxidant formed when NOx reacts with VOCs in sunlight.',
+    primarySources: ['Photochemical reactions in sunlight', 'Chemical solvents & paints', 'Fuel evaporation', 'Industrial VOC emissions'],
+    healthImpacts: ['Oxidative stress in lung lining', 'Chest discomfort on deep breathing', 'Asthma aggravation', 'Reduced lung elasticity'],
   },
-  {
-    id: 'nh3',
-    name: 'Ammonia',
-    chemicalFormula: 'NH₃',
-    unit: 'µg/m³',
-    cpcbStandard24h: 400,
-    whoStandard24h: 400,
-    description: 'Alkaline gaseous contaminant originating primarily from livestock wastes, synthetic fertilizer application, and untreated municipal sewage outfalls.',
-    primarySources: ['Agricultural urea & fertilizer use', 'Livestock manure & cattle farming', 'Untreated urban sewage drainage', 'Refrigeration leakages'],
-    healthImpacts: ['Nasopharyngeal mucosal burning', 'Coughing & laryngeal edema', 'Ocular tearing & conjunctival irritation', 'Corrosive chemical airway damage at high doses'],
-    color: '#3b82f6'
-  }
 ];
 
 export const PollutantAnalyticsPage: React.FC<PollutantAnalyticsPageProps> = ({
   summary,
-  selectedCity
+  selectedCity,
 }) => {
-  const [activePollutantId, setActivePollutantId] = useState<string>('pm25');
+  const [activePollutantId, setActivePollutantId] = useState<PollutantSpec['id']>('pm25');
 
-  // Compute average reading for each pollutant from current summary
   const readings = summary?.readings || [];
-  const getAverage = (key: 'pm25' | 'pm10' | 'no2' | 'so2' | 'co' | 'o3') => {
+  const getAverage = (key: PollutantSpec['id']) => {
     const valid = readings.filter((r) => r[key] !== undefined && r[key] !== null).map((r) => r[key] as number);
     if (!valid.length) return null;
-    return Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1));
+    return Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(key === 'co' ? 2 : 1));
   };
 
-  const currentValues: Record<string, number | null> = {
-    pm25: getAverage('pm25') ?? 68.4,
-    pm10: getAverage('pm10') ?? 132.0,
-    no2: getAverage('no2') ?? 42.5,
-    so2: getAverage('so2') ?? 16.2,
-    co: getAverage('co') ?? 1.4,
-    o3: getAverage('o3') ?? 48.0,
-    nh3: 28.0
+  const currentValues: Record<PollutantSpec['id'], number | null> = {
+    pm25: getAverage('pm25'),
+    pm10: getAverage('pm10'),
+    no2: getAverage('no2'),
+    so2: getAverage('so2'),
+    co: getAverage('co'),
+    o3: getAverage('o3'),
   };
 
   const activeSpec = POLLUTANT_SPECS.find((p) => p.id === activePollutantId) || POLLUTANT_SPECS[0];
   const activeValue = currentValues[activePollutantId];
 
-  // Normalized compliance comparison chart data
   const chartData = POLLUTANT_SPECS.map((spec) => {
-    const val = currentValues[spec.id] ?? 0;
-    const ratioToStandard = Number(((val / spec.cpcbStandard24h) * 100).toFixed(0));
+    const val = currentValues[spec.id];
+    const ratio = val != null ? Number(((val / spec.cpcbStandard24h) * 100).toFixed(0)) : 0;
     return {
       name: spec.chemicalFormula,
-      ratio: ratioToStandard,
+      ratio,
       value: val,
       unit: spec.unit,
       standard: spec.cpcbStandard24h,
-      color: ratioToStandard > 100 ? '#ef4444' : ratioToStandard > 75 ? '#f59e0b' : '#10b981'
+      color: ratio > 100 ? '#DC2626' : ratio > 75 ? '#D97706' : '#0F6E4A',
     };
   });
 
-  // Radar multi-pollutant profile
   const radarData = POLLUTANT_SPECS.map((spec) => {
-    const val = currentValues[spec.id] ?? 0;
-    const score = Math.min(100, Math.round((val / spec.cpcbStandard24h) * 100));
+    const val = currentValues[spec.id];
     return {
       pollutant: spec.chemicalFormula,
-      concentrationPct: score,
-      safeLimit: 100
+      concentrationPct: val != null ? Math.min(100, Math.round((val / spec.cpcbStandard24h) * 100)) : 0,
     };
   });
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="p-6 rounded-3xl glass-panel bg-forest-950/70 border border-emerald-500/25 shadow-2xl relative overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-80 h-80 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
+      <div className="p-6 rounded-3xl glass-panel border border-emerald-500/20">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-mint-400 text-xs font-bold uppercase tracking-wider mb-1 font-mono">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-mint-300 text-xs font-bold uppercase tracking-wider mb-1 font-mono">
               <Activity className="w-4 h-4" />
-              CPCB Standardized Environmental Telemetry
+              CPCB Six-Pollutant Speciation
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight">
-              Pollutant Analytics & Chemical Speciation
+              Pollutant Analytics
             </h1>
             <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Micro-pollutant concentration breakdown for {selectedCity === 'All' ? 'National Urban Grid' : selectedCity}.
-              Benchmarked against statutory Central Pollution Control Board (CPCB) NAQI 24-Hour Permissible Limits.
+              Mean concentrations across active station readings for {selectedCity === 'All' ? 'all monitored cities' : selectedCity}, compared against CPCB NAQI permissible limits.
             </p>
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs px-3.5 py-1.5 rounded-xl bg-forest-900 border border-emerald-900/50 text-slate-300 font-mono">
-              City Context: <strong className="text-mint-400">{selectedCity}</strong>
-            </span>
-          </div>
+          <span className="text-xs px-3.5 py-1.5 rounded-xl bg-forest-900/60 border border-emerald-500/20 text-slate-300 font-mono self-start">
+            Scope: <strong className="text-white">{selectedCity}</strong> ({readings.length} stations)
+          </span>
         </div>
       </div>
 
-      {/* Pollutant Tabs Ribbon */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      {/* Pollutant Tabs */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {POLLUTANT_SPECS.map((spec) => {
           const val = currentValues[spec.id];
           const isSelected = activePollutantId === spec.id;
@@ -226,192 +188,119 @@ export const PollutantAnalyticsPage: React.FC<PollutantAnalyticsPageProps> = ({
               onClick={() => setActivePollutantId(spec.id)}
               className={`p-3.5 rounded-2xl text-left transition-all border ${
                 isSelected
-                  ? 'bg-emerald-500/20 border-emerald-400 text-white shadow-glow-emerald'
-                  : 'bg-forest-900/70 border-emerald-900/40 text-slate-300 hover:bg-forest-900/90 hover:border-emerald-700/60'
+                  ? 'bg-emerald-700/20 border-emerald-600 text-white'
+                  : 'glass-card border-emerald-500/15 text-slate-300 hover:border-emerald-500/40'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-base font-black text-mint-400 font-mono">{spec.chemicalFormula}</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-sm font-black text-emerald-600 dark:text-mint-300 font-mono">{spec.chemicalFormula}</span>
                 {isExceeded && (
-                  <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-400 border border-rose-500/40">
-                    EXCEEDED
+                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                    HIGH
                   </span>
                 )}
               </div>
-              <div className="mt-1 text-lg font-black text-white font-mono">
-                {val !== null ? `${val}` : 'N/A'}{' '}
+              <div className="mt-1 text-lg font-black text-white font-mono tabular-nums">
+                {val !== null ? val : 'N/A'}{' '}
                 <span className="text-[10px] font-normal text-slate-400">{spec.unit}</span>
               </div>
-              <div className="mt-1 text-[11px] text-slate-400 truncate font-mono">
-                Std: {spec.cpcbStandard24h} {spec.unit}
-              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400 font-mono">Limit: {spec.cpcbStandard24h}</div>
             </button>
           );
         })}
       </div>
 
-      {/* Selected Pollutant Deep Dive */}
+      {/* Detail + Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Focused Pollutant Detail */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="p-6 rounded-3xl glass-card bg-forest-950/70 border border-emerald-900/40 space-y-5">
-            <div className="flex items-start justify-between border-b border-emerald-900/40 pb-4">
-              <div>
-                <div className="text-xs font-semibold text-mint-400 uppercase tracking-wider font-mono">
-                  Chemical Analysis
-                </div>
-                <h2 className="text-2xl font-black text-white mt-0.5">
-                  {activeSpec.name} ({activeSpec.chemicalFormula})
-                </h2>
-                <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                  {activeSpec.description}
-                </p>
-              </div>
-
-              <div className="text-right flex-shrink-0 pl-4 font-mono">
-                <span className="text-xs text-slate-400 block font-medium">Ambient Level</span>
-                <span className="text-3xl font-black text-white">
-                  {activeValue !== null ? activeValue : 'N/A'}
-                </span>
-                <span className="text-xs text-slate-400 block">{activeSpec.unit}</span>
-              </div>
-            </div>
-
-            {/* Threshold Progress Bar */}
+        <div className="lg:col-span-7 p-6 rounded-3xl glass-card border border-emerald-500/20 space-y-5">
+          <div className="flex items-start justify-between border-b border-emerald-500/15 pb-4 gap-4">
             <div>
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-slate-400">
-                  Compliance vs CPCB Statutory Limit ({activeSpec.cpcbStandard24h} {activeSpec.unit})
-                </span>
-                <span className={`font-bold font-mono ${
-                  activeValue !== null && activeValue > activeSpec.cpcbStandard24h
-                    ? 'text-rose-400'
-                    : 'text-emerald-400'
-                }`}>
-                  {activeValue !== null
-                    ? `${((activeValue / activeSpec.cpcbStandard24h) * 100).toFixed(0)}% of Permissible Ceiling`
-                    : 'Awaiting telemetry'}
-                </span>
-              </div>
-
-              <div className="w-full h-3 bg-forest-950 rounded-full overflow-hidden p-0.5 border border-emerald-900/50">
-                <div
-                  className={`h-full rounded-full transition-all duration-700 ${
-                    activeValue !== null && activeValue > activeSpec.cpcbStandard24h
-                      ? 'bg-rose-500'
-                      : activeValue !== null && activeValue > activeSpec.cpcbStandard24h * 0.75
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{
-                    width: `${Math.min(100, ((activeValue ?? 0) / activeSpec.cpcbStandard24h) * 100)}%`
-                  }}
-                />
-              </div>
-
-              <div className="flex justify-between text-[11px] text-slate-400 mt-1.5 font-medium font-mono">
-                <span>0 {activeSpec.unit} (Clean)</span>
-                <span className="text-amber-400">CPCB Ceiling: {activeSpec.cpcbStandard24h} {activeSpec.unit}</span>
-                <span className="text-slate-400">WHO Guideline: {activeSpec.whoStandard24h} {activeSpec.unit}</span>
-              </div>
+              <h2 className="text-xl font-black text-white">
+                {activeSpec.name} ({activeSpec.chemicalFormula})
+              </h2>
+              <p className="text-sm text-slate-300 mt-1.5 leading-relaxed">{activeSpec.description}</p>
             </div>
+            <div className="text-right font-mono shrink-0">
+              <span className="text-[10px] text-slate-400 block">MEAN LEVEL</span>
+              <span className="text-3xl font-black text-white tabular-nums">{activeValue ?? 'N/A'}</span>
+              <span className="text-xs text-slate-400 block">{activeSpec.unit}</span>
+            </div>
+          </div>
 
-            {/* Sources and Health Impacts */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              <div className="p-4 rounded-2xl bg-forest-900/70 border border-emerald-900/40">
-                <div className="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase mb-2">
-                  <Flame className="w-4 h-4" /> Primary Emission Origins
-                </div>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  {activeSpec.primarySources.map((src, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <span className="text-amber-400 font-bold">•</span>
-                      <span>{src}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+          <div>
+            <div className="flex items-center justify-between text-xs mb-2">
+              <span className="text-slate-400">vs CPCB Limit ({activeSpec.cpcbStandard24h} {activeSpec.unit})</span>
+              <span className={`font-bold font-mono ${activeValue != null && activeValue > activeSpec.cpcbStandard24h ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                {activeValue != null ? `${((activeValue / activeSpec.cpcbStandard24h) * 100).toFixed(0)}% of limit` : 'No reading'}
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-forest-900/70 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-700 ${
+                  activeValue != null && activeValue > activeSpec.cpcbStandard24h
+                    ? 'bg-rose-500'
+                    : activeValue != null && activeValue > activeSpec.cpcbStandard24h * 0.75
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-600'
+                }`}
+                style={{ width: `${activeValue != null ? Math.min(100, (activeValue / activeSpec.cpcbStandard24h) * 100) : 0}%` }}
+              />
+            </div>
+            <div className="flex justify-between text-[10px] text-slate-400 mt-1.5 font-mono">
+              <span>0 {activeSpec.unit}</span>
+              <span>CPCB: {activeSpec.cpcbStandard24h}</span>
+              <span>WHO: {activeSpec.whoStandard24h}</span>
+            </div>
+          </div>
 
-              <div className="p-4 rounded-2xl bg-forest-900/70 border border-emerald-900/40">
-                <div className="flex items-center gap-2 text-rose-400 font-bold text-xs uppercase mb-2">
-                  <ShieldAlert className="w-4 h-4" /> Pathological Health Risks
-                </div>
-                <ul className="space-y-1.5 text-xs text-slate-300">
-                  {activeSpec.healthImpacts.map((imp, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <span className="text-rose-400 font-bold">•</span>
-                      <span>{imp}</span>
-                    </li>
-                  ))}
-                </ul>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 rounded-2xl bg-forest-900/50 border border-emerald-500/15">
+              <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-bold text-xs uppercase mb-2">
+                <Flame className="w-4 h-4" /> Emission Sources
               </div>
+              <ul className="space-y-1 text-xs text-slate-300">
+                {activeSpec.primarySources.map((src, i) => <li key={i}>• {src}</li>)}
+              </ul>
+            </div>
+            <div className="p-4 rounded-2xl bg-forest-900/50 border border-emerald-500/15">
+              <div className="flex items-center gap-2 text-rose-500 font-bold text-xs uppercase mb-2">
+                <ShieldAlert className="w-4 h-4" /> Health Risks
+              </div>
+              <ul className="space-y-1 text-xs text-slate-300">
+                {activeSpec.healthImpacts.map((imp, i) => <li key={i}>• {imp}</li>)}
+              </ul>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Comparative Charts & Radar Speciation */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Statutory Ratio Bar Chart */}
-          <div className="p-5 rounded-3xl glass-card bg-forest-950/70 border border-emerald-900/40">
-            <h3 className="text-sm font-bold text-white mb-1 flex items-center justify-between">
-              <span>National Standard Load (% of CPCB Limit)</span>
-              <span className="text-xs font-normal text-slate-400 font-mono">100% = Threshold</span>
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Bars above 100% exceed statutory safe ambient concentrations.
-            </p>
-
-            <div className="h-56 w-full">
+          <div className="p-5 rounded-3xl glass-card border border-emerald-500/20">
+            <h3 className="text-sm font-bold text-white mb-1">% of CPCB Permissible Ceiling</h3>
+            <p className="text-xs text-slate-400 mb-3">Values above 100% exceed statutory limits.</p>
+            <div className="h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#0a2417" vertical={false} />
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" vertical={false} />
                   <XAxis dataKey="name" stroke="#64748b" fontSize={11} />
-                  <YAxis stroke="#64748b" fontSize={11} domain={[0, 'auto']} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#04120b',
-                      borderColor: '#10B981',
-                      borderRadius: '0.75rem',
-                      color: '#f8fafc',
-                      fontSize: '12px'
-                    }}
-                    formatter={(val: any, _: any, item: any) => [
-                      `${val}% (${item.payload.value} ${item.payload.unit})`,
-                      'Ratio to Limit'
-                    ]}
-                  />
+                  <YAxis stroke="#64748b" fontSize={11} />
+                  <Tooltip formatter={(val: any, _: any, item: any) => [`${val}% (${item.payload.value ?? 'N/A'} ${item.payload.unit})`, 'Ratio']} />
                   <Bar dataKey="ratio" radius={[6, 6, 0, 0]}>
-                    {chartData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
+                    {chartData.map((entry, idx) => <Cell key={idx} fill={entry.color} />)}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Multi-Pollutant Radar Footprint */}
-          <div className="p-5 rounded-3xl glass-card bg-forest-950/70 border border-emerald-900/40">
-            <h3 className="text-sm font-bold text-white mb-1">
-              Multi-Pollutant Atmospheric Fingerprint
-            </h3>
-            <p className="text-xs text-slate-400 mb-2">
-              Composite chemical loading radar profile.
-            </p>
-
+          <div className="p-5 rounded-3xl glass-card border border-emerald-500/20">
+            <h3 className="text-sm font-bold text-white mb-1">Multi-Pollutant Load Profile</h3>
             <div className="h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <RadarChart data={radarData} outerRadius="75%">
-                  <PolarGrid stroke="#164831" />
-                  <PolarAngleAxis dataKey="pollutant" stroke="#94a3b8" fontSize={11} />
-                  <PolarRadiusAxis stroke="#0a2417" angle={30} domain={[0, 100]} />
-                  <Radar
-                    name="Current Concentration"
-                    dataKey="concentrationPct"
-                    stroke="#10B981"
-                    fill="#10B981"
-                    fillOpacity={0.35}
-                  />
+                  <PolarGrid stroke="rgba(16,122,85,0.2)" />
+                  <PolarAngleAxis dataKey="pollutant" stroke="#64748b" fontSize={11} />
+                  <PolarRadiusAxis domain={[0, 100]} stroke="rgba(16,122,85,0.15)" />
+                  <Radar name="% of Limit" dataKey="concentrationPct" stroke="#0F6E4A" fill="#0F6E4A" fillOpacity={0.28} />
                 </RadarChart>
               </ResponsiveContainer>
             </div>

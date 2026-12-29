@@ -7,19 +7,26 @@ import pandas as pd
 import numpy as np
 from sqlalchemy.orm import Session
 from sklearn.dummy import DummyRegressor
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor, ExtraTreesRegressor
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.inspection import permutation_importance
 
 from app.core.config import settings
 from app.db.database import SessionLocal
 from app.models.models import AirQualityObservation, ModelMetadata, Station
 from app.ml.preprocessing import (
+    clean_missing_observations,
     create_engineered_features,
     chronological_train_test_split,
     impute_weather_split,
     FEATURE_COLUMNS,
 )
-from app.ml.evaluate import compute_regression_metrics
+from app.ml.evaluate import compute_regression_metrics, compute_residual_diagnostics
+
+
+SUPPORTED_MODEL_TYPES = ("HistGradientBoosting", "RandomForest", "ExtraTrees", "Ridge")
 
 
 def _build_regressor(model_type: str):
@@ -31,6 +38,19 @@ def _build_regressor(model_type: str):
             n_jobs=-1,
             random_state=42,
         )
+    if model_type == "ExtraTrees":
+        return ExtraTreesRegressor(
+            n_estimators=100,
+            max_depth=18,
+            min_samples_split=4,
+            n_jobs=-1,
+            random_state=42,
+        )
+    if model_type == "Ridge":
+        return Pipeline([
+            ("scaler", StandardScaler()),
+            ("regressor", Ridge(alpha=1.0, random_state=42)),
+        ])
     return HistGradientBoostingRegressor(
         max_iter=150,
         learning_rate=0.08,
@@ -92,7 +112,8 @@ def train_and_save_model(
             raise ValueError(f"Insufficient training observations: found {len(data)}, required at least 200.")
 
         raw_df = pd.DataFrame(data)
-        feat_df = create_engineered_features(raw_df, impute_weather=False)
+        cleaned_df, data_quality = clean_missing_observations(raw_df)
+        feat_df = create_engineered_features(cleaned_df, impute_weather=False)
 
         train_df, test_df = chronological_train_test_split(feat_df, test_ratio=test_ratio)
         train_df, test_df = impute_weather_split(train_df, test_df)
@@ -102,13 +123,15 @@ def train_and_save_model(
         X_test = test_df[FEATURE_COLUMNS]
         y_test = test_df[target_col]
 
-        # 1. Baseline Model
+        # 1. Baseline Models (Mean + Lag-1 Persistence + Lag-24 Seasonal Persistence)
         dummy = DummyRegressor(strategy="mean")
         dummy.fit(X_train, y_train)
         dummy_preds = dummy.predict(X_test)
+        lag1_preds = test_df["aqi_lag_1"].values if target_col == "aqi" and "aqi_lag_1" in test_df.columns else None
+        lag24_preds = test_df["aqi_lag_24"].values if target_col == "aqi" and "aqi_lag_24" in test_df.columns else None
 
         # 2. Main Selected Model
-        if model_type != "RandomForest":
+        if model_type not in SUPPORTED_MODEL_TYPES:
             model_type = "HistGradientBoosting"
         main_model = _build_regressor(model_type)
         main_model.fit(X_train, y_train)
@@ -125,8 +148,15 @@ def train_and_save_model(
         )
         upper_model.fit(X_train, y_train)
 
-        # 4. Evaluate performance & compute permutation feature importance
-        metrics = compute_regression_metrics(y_test.values, preds, baseline_pred=dummy_preds)
+        # 4. Evaluate performance, residual diagnostics & compute permutation feature importance
+        metrics = compute_regression_metrics(
+            y_test.values,
+            preds,
+            baseline_pred=dummy_preds,
+            persistence_lag1_pred=lag1_preds,
+            persistence_lag24_pred=lag24_preds,
+        )
+        residuals = compute_residual_diagnostics(y_test.values, preds)
         feature_importances = _compute_feature_importances(main_model, X_test, y_test)
 
         # 5. Dedicated PM2.5 and PM10 forecasting sub-models
@@ -197,6 +227,9 @@ def train_and_save_model(
             "pm25_metrics": pm25_metrics,
             "pm10_metrics": pm10_metrics,
             "feature_importances": feature_importances,
+            "residuals_summary": residuals["summary"],
+            "residual_histogram": residuals["histogram"],
+            "data_quality": data_quality,
             "actual_vs_predicted_sample": sample_actual_vs_pred,
             "trained_at": datetime.utcnow().isoformat(),
         }
@@ -242,6 +275,9 @@ def train_and_save_model(
             "pm10_metrics": pm10_metrics,
             "features_used": FEATURE_COLUMNS,
             "feature_importances": feature_importances,
+            "residuals_summary": residuals["summary"],
+            "residual_histogram": residuals["histogram"],
+            "data_quality": data_quality,
             "actual_vs_predicted_sample": sample_actual_vs_pred,
             "is_active": True
         }

@@ -30,6 +30,7 @@ import { playCyberClick } from '../utils/audioSystem';
 interface MapPageProps {
   cities: City[];
   selectedCity: string;
+  focusCoord?: { lat: number; lng: number } | null;
   onSelectStationForForecast: (stationId: number) => void;
   onNavigateToStreetView?: (lat: number, lng: number, name: string) => void;
 }
@@ -60,45 +61,70 @@ const MapClickListener: React.FC<{ onMapClick: (lat: number, lng: number) => voi
 
 // Exact requested AQI marker colors:
 // Green: Good, Yellow: Moderate, Orange: Unhealthy for sensitive, Red: Unhealthy, Purple: Very Unhealthy, Maroon: Hazardous
-const getMarkerColor = (aqi: number) => {
-  if (aqi <= 50) return '#00E6A0'; // Emerald Green
-  if (aqi <= 100) return '#84CC16'; // Lime/Yellow
-  if (aqi <= 200) return '#FF9F43'; // Orange (Unhealthy for sensitive)
-  if (aqi <= 300) return '#F97316'; // Red-Orange (Unhealthy)
-  if (aqi <= 400) return '#FF4560'; // Purple/Crimson (Very unhealthy)
-  return '#991B1B'; // Maroon (Hazardous)
+const getMetricValue = (st: StationMapItem, metric: 'aqi' | 'pm25' | 'pm10'): number => {
+  if (metric === 'pm25') return st.pm25 ?? 0;
+  if (metric === 'pm10') return st.pm10 ?? 0;
+  return st.latest_aqi;
 };
 
-const createCustomMarker = (aqi: number) => {
-  const color = getMarkerColor(aqi);
+const getMetricColor = (value: number, metric: 'aqi' | 'pm25' | 'pm10') => {
+  if (metric === 'pm25') {
+    if (value <= 30) return '#10B981';
+    if (value <= 60) return '#84CC16';
+    if (value <= 90) return '#F59E0B';
+    if (value <= 120) return '#F97316';
+    return '#DC2626';
+  }
+  if (metric === 'pm10') {
+    if (value <= 50) return '#10B981';
+    if (value <= 100) return '#84CC16';
+    if (value <= 250) return '#F59E0B';
+    if (value <= 350) return '#F97316';
+    return '#DC2626';
+  }
+  if (value <= 50) return '#10B981';
+  if (value <= 100) return '#84CC16';
+  if (value <= 200) return '#F59E0B';
+  if (value <= 300) return '#F97316';
+  if (value <= 400) return '#EF4444';
+  return '#7F1D1D';
+};
+
+const getMarkerColor = (aqi: number) => getMetricColor(aqi, 'aqi');
+
+const createCustomMarker = (value: number, metric: 'aqi' | 'pm25' | 'pm10' = 'aqi') => {
+  const color = getMetricColor(value, metric);
+  const pulseClass = (metric === 'aqi' && value >= 250) || (metric === 'pm25' && value >= 120) || (metric === 'pm10' && value >= 250)
+    ? 'aqi-marker-pulse'
+    : '';
+  const textColor = value > 300 || (metric === 'pm25' && value > 120) ? '#FFFFFF' : '#061A12';
 
   const html = `
-    <div style="
+    <div class="${pulseClass}" style="
       background-color: ${color};
-      color: #07111F;
-      width: 38px;
-      height: 38px;
+      color: ${textColor};
+      width: 36px;
+      height: 36px;
       border-radius: 50%;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-weight: 900;
+      font-weight: 800;
       font-size: 11px;
-      box-shadow: 0 0 18px ${color}cc, 0 4px 10px rgba(0,0,0,0.8);
+      box-shadow: 0 3px 10px rgba(0,0,0,0.4);
       border: 2px solid #ffffff;
       cursor: pointer;
-      transition: transform 0.2s ease;
     ">
-      ${Math.round(aqi)}
+      ${Math.round(value)}
     </div>
   `;
 
   return L.divIcon({
     html,
     className: 'custom-aqi-marker',
-    iconSize: [38, 38],
-    iconAnchor: [19, 19],
-    popupAnchor: [0, -22],
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+    popupAnchor: [0, -20],
   });
 };
 
@@ -132,6 +158,7 @@ const createPinMarker = () => {
 export const MapPage: React.FC<MapPageProps> = ({
   cities,
   selectedCity,
+  focusCoord,
   onSelectStationForForecast,
   onNavigateToStreetView,
 }) => {
@@ -147,6 +174,8 @@ export const MapPage: React.FC<MapPageProps> = ({
   // Base map style: streets, dark, satellite
   const [tileLayer, setTileLayer] = useState<'dark' | 'satellite' | 'streets'>('streets');
   const [aqiCategoryFilter, setAqiCategoryFilter] = useState<string>('All');
+  const [metricFilter, setMetricFilter] = useState<'aqi' | 'pm25' | 'pm10'>('aqi');
+  const [stateFilter, setStateFilter] = useState<string>('All');
 
   // Multi-layer layer toggles:
   // 1. Live Stations
@@ -170,7 +199,14 @@ export const MapPage: React.FC<MapPageProps> = ({
     streets: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   };
 
+  const cityStateMap = cities.reduce<Record<string, string>>((acc, c) => {
+    acc[c.name] = c.state;
+    return acc;
+  }, {});
+  const availableStates = Array.from(new Set(cities.map((c) => c.state))).sort();
+
   const filteredStations = stations.filter((st) => {
+    if (stateFilter !== 'All' && cityStateMap[st.city] !== stateFilter) return false;
     if (aqiCategoryFilter === 'All') return true;
     if (aqiCategoryFilter === 'Hotspots') return st.latest_aqi >= 200;
     return st.category === aqiCategoryFilter;
@@ -201,9 +237,14 @@ export const MapPage: React.FC<MapPageProps> = ({
   const [zoomLevel, setZoomLevel] = useState<number>(selectedCity === 'All' ? 5 : 12);
 
   useEffect(() => {
-    setCurrentCenter(cityCoordinates[selectedCity] || [22.5937, 78.9629]);
-    setZoomLevel(selectedCity === 'All' ? 5 : 12);
-  }, [selectedCity]);
+    if (focusCoord) {
+      setCurrentCenter([focusCoord.lat, focusCoord.lng]);
+      setZoomLevel(12);
+    } else {
+      setCurrentCenter(cityCoordinates[selectedCity] || [22.5937, 78.9629]);
+      setZoomLevel(selectedCity === 'All' ? 5 : 12);
+    }
+  }, [selectedCity, focusCoord]);
 
   const loadMapData = async () => {
     try {
@@ -372,8 +413,37 @@ export const MapPage: React.FC<MapPageProps> = ({
           </button>
         </div>
 
-        {/* AQI Category Filter + Base Map Switcher */}
+        {/* Metric, State, Category Filter + Base Map Switcher */}
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-forest-950/85 border border-emerald-500/25 rounded-xl p-1 text-xs font-mono">
+            {([
+              { id: 'aqi', label: 'AQI' },
+              { id: 'pm25', label: 'PM2.5' },
+              { id: 'pm10', label: 'PM10' },
+            ] as const).map((m) => (
+              <button
+                key={m.id}
+                onClick={() => setMetricFilter(m.id)}
+                className={`px-2.5 py-1 rounded-lg font-semibold ${
+                  metricFilter === m.id ? 'bg-emerald-700 text-white preserve-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-xl bg-forest-950/85 border border-emerald-500/25 text-xs text-white font-medium focus:outline-none cursor-pointer"
+          >
+            <option value="All">All States</option>
+            {availableStates.map((stName) => (
+              <option key={stName} value={stName}>{stName}</option>
+            ))}
+          </select>
+
           <select
             value={aqiCategoryFilter}
             onChange={(e) => setAqiCategoryFilter(e.target.value)}
@@ -445,19 +515,23 @@ export const MapPage: React.FC<MapPageProps> = ({
 
             {/* Simulated Heatmap Diffusion Circles around active stations */}
             {layerHeatmap &&
-              filteredStations.map((st) => (
-                <Circle
-                  key={`heat-${st.id}`}
-                  center={[st.latitude, st.longitude]}
-                  radius={st.latest_aqi > 250 ? 6000 : 3500}
-                  pathOptions={{
-                    color: getMarkerColor(st.latest_aqi),
-                    fillColor: getMarkerColor(st.latest_aqi),
-                    fillOpacity: st.latest_aqi > 250 ? 0.28 : 0.18,
-                    stroke: false,
-                  }}
-                />
-              ))}
+              filteredStations.map((st) => {
+                const val = getMetricValue(st, metricFilter);
+                const clr = getMetricColor(val, metricFilter);
+                return (
+                  <Circle
+                    key={`heat-${st.id}`}
+                    center={[st.latitude, st.longitude]}
+                    radius={st.latest_aqi > 250 ? 6000 : 3500}
+                    pathOptions={{
+                      color: clr,
+                      fillColor: clr,
+                      fillOpacity: st.latest_aqi > 250 ? 0.24 : 0.16,
+                      stroke: false,
+                    }}
+                  />
+                );
+              })}
 
             {/* Traffic Corridors Layer */}
             {layerTraffic &&
@@ -494,9 +568,9 @@ export const MapPage: React.FC<MapPageProps> = ({
             {/* Indian Monitoring Stations Markers */}
             {filteredStations.map((st) => (
               <Marker
-                key={st.id}
+                key={`${st.id}-${metricFilter}`}
                 position={[st.latitude, st.longitude]}
-                icon={createCustomMarker(st.latest_aqi)}
+                icon={createCustomMarker(getMetricValue(st, metricFilter), metricFilter)}
                 eventHandlers={{
                   click: () => {
                     setSelectedStation(st);

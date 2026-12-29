@@ -112,15 +112,17 @@ async def fetch_live_atmospheric_data(lat: float, lng: float, city_name: Optiona
         cpcb_aqi = float(curr_aq["us_aqi"])
         cpcb_cat = get_aqi_category(cpcb_aqi)
 
-    # Hourly forecast curve (24 hours)
+    # Hourly forecast curve (up to 24 hours) — skip incomplete entries instead of fabricating values
     hourly_series = []
     hourly_times = aq_data.get("hourly", {}).get("time", [])
     hourly_pm25 = aq_data.get("hourly", {}).get("pm2_5", [])
     hourly_pm10 = aq_data.get("hourly", {}).get("pm10", [])
 
     for i in range(min(24, len(hourly_times))):
-        p25 = hourly_pm25[i] if i < len(hourly_pm25) else 35.0
-        p10 = hourly_pm10[i] if i < len(hourly_pm10) else 65.0
+        p25 = hourly_pm25[i] if i < len(hourly_pm25) else None
+        p10 = hourly_pm10[i] if i < len(hourly_pm10) else None
+        if p25 is None and p10 is None:
+            continue
         h_aqi, h_cat, _ = calculate_cpcb_aqi({"pm25": p25, "pm10": p10})
         hourly_series.append({
             "time": hourly_times[i],
@@ -152,13 +154,13 @@ async def fetch_live_atmospheric_data(lat: float, lng: float, city_name: Optiona
             "last_updated": curr_aq.get("time") or time.strftime("%Y-%m-%dT%H:%M"),
         },
         "weather": {
-            "temperature": curr_w.get("temperature_2m", 26.5),
-            "apparent_temperature": curr_w.get("apparent_temperature", 28.0),
-            "humidity": curr_w.get("relative_humidity_2m", 55),
-            "wind_speed": curr_w.get("wind_speed_10m", 6.5),
-            "wind_direction": curr_w.get("wind_direction_10m", 180),
-            "precipitation": curr_w.get("precipitation", 0.0),
-            "weather_code": curr_w.get("weather_code", 0),
+            "temperature": curr_w.get("temperature_2m"),
+            "apparent_temperature": curr_w.get("apparent_temperature"),
+            "humidity": curr_w.get("relative_humidity_2m"),
+            "wind_speed": curr_w.get("wind_speed_10m"),
+            "wind_direction": curr_w.get("wind_direction_10m"),
+            "precipitation": curr_w.get("precipitation"),
+            "weather_code": curr_w.get("weather_code"),
         },
         "forecast_24h": hourly_series,
         "is_modeled": True
@@ -256,6 +258,8 @@ def get_global_earth_points() -> List[Dict[str, Any]]:
             "longitude": city["lng"],
             "position_3d": pos_3d,
             "aqi": aqi_val,
-            "category": category
+            "category": category,
+            "is_reference_baseline": True,
+            "data_source": "static_reference_baseline",
         })
     return points

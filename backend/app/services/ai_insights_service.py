@@ -101,6 +101,6 @@ def generate_environmental_ai_insights(
         "spike_risk": spike_risk,
         "short_term_outlook": outlook,
         "citizen_precautions": precautions,
-        "confidence_score": 0.94,
-        "source": "SmartCity AirGuard Neural Environmental Advisor"
+        "confidence_score": None,
+        "source": "CPCB/IMD Rule-Based Environmental Advisory Engine"
     }

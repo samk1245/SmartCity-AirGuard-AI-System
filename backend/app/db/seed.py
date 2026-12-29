@@ -693,6 +693,8 @@ def seed_database(days_back: int = 90, force: bool = False):
     """
     print("[Seed] Creating database tables...")
     Base.metadata.create_all(bind=engine)
+    from app.db.migrations import ensure_schema_migrations
+    ensure_schema_migrations(engine)
 
     db: Session = SessionLocal()
     try:

@@ -13,18 +13,68 @@ FEATURE_COLUMNS = [
     "station_id"
 ]
 
+def clean_missing_observations(df: pd.DataFrame, max_ffill_gap: int = 3) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """
+    Strictly causal missing-data preprocessing performed within each station:
+    - Sorts chronologically per station.
+    - Deduplicates identical (station_id, timestamp) rows keeping the last recorded entry.
+    - Forward-fills short sensor dropouts (up to `max_ffill_gap` consecutive hours) with zero
+      backward leakage from future observations.
+    - Clamps physically impossible negative concentrations to NaN.
+    Returns (cleaned_df, missing_report).
+    """
+    cleaned = df.copy()
+    if not np.issubdtype(cleaned["timestamp"].dtype, np.datetime64):
+        cleaned["timestamp"] = pd.to_datetime(cleaned["timestamp"])
+
+    pollutant_cols = [c for c in ["aqi", "pm25", "pm10", "no2", "so2", "co", "o3"] if c in cleaned.columns]
+    weather_cols = [c for c in ["temperature", "humidity", "wind_speed", "rainfall"] if c in cleaned.columns]
+
+    raw_rows = len(cleaned)
+    cleaned = cleaned.sort_values(by=["station_id", "timestamp"]).drop_duplicates(
+        subset=["station_id", "timestamp"], keep="last"
+    ).reset_index(drop=True)
+    duplicates_removed = raw_rows - len(cleaned)
+
+    negative_fixed = 0
+    for col in pollutant_cols:
+        neg_mask = cleaned[col] < 0
+        if neg_mask.any():
+            negative_fixed += int(neg_mask.sum())
+            cleaned.loc[neg_mask, col] = np.nan
+
+    before_missing = {c: int(cleaned[c].isna().sum()) for c in pollutant_cols + weather_cols}
+
+    # Strictly causal forward fill bounded by max_ffill_gap hours inside each station
+    fill_targets = pollutant_cols + weather_cols
+    if fill_targets:
+        cleaned[fill_targets] = (
+            cleaned.groupby("station_id", sort=False)[fill_targets]
+            .ffill(limit=max_ffill_gap)
+        )
+
+    after_missing = {c: int(cleaned[c].isna().sum()) for c in pollutant_cols + weather_cols}
+    filled_counts = {c: before_missing[c] - after_missing[c] for c in fill_targets if before_missing[c] > after_missing[c]}
+
+    report = {
+        "raw_rows": raw_rows,
+        "duplicates_removed": duplicates_removed,
+        "negative_values_cleaned": negative_fixed,
+        "missing_before": before_missing,
+        "missing_after": after_missing,
+        "forward_filled": filled_counts,
+        "max_ffill_gap_hours": max_ffill_gap,
+    }
+    return cleaned, report
+
+
 def create_engineered_features(df: pd.DataFrame, impute_weather: bool = True) -> pd.DataFrame:
     """
     Transforms raw air quality and meteorological observations into rich temporal
     and autoregressive features for ML training and forecasting.
     Carefully ensures no future leakage occurs: all rolling windows are closed on left/current.
     """
-    df = df.copy()
-    if not np.issubdtype(df["timestamp"].dtype, np.datetime64):
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-
-    # Sort strictly chronologically within each station
-    df = df.sort_values(by=["station_id", "timestamp"]).reset_index(drop=True)
+    df, _ = clean_missing_observations(df)
 
     # Cyclical hour and month encoding
     hour = df["timestamp"].dt.hour

@@ -1,31 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MapPin,
-  AlertTriangle,
   ArrowRight,
   Clock,
   Sparkles,
   Droplets,
   Thermometer,
-  Wind,
   ArrowRightLeft,
-  Share2,
-  Download,
-  Globe,
-  Compass,
-  Crosshair,
-  Sliders,
   HeartPulse,
   Activity,
-  Layers,
-  ShieldCheck,
   Radio,
   Flame,
   Star,
+  Bell,
+  TrendingUp,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
 import { RevealOnScroll } from '../components/RevealOnScroll';
-import { CurrentSummary, City } from '../types';
-import { StatCard } from '../components/StatCard';
+import { CurrentSummary, City, HistoricalAnalytics, StateAnalyticsItem, AlertItem } from '../types';
+import { api } from '../services/api';
 import { AQIBadge } from '../components/AQIBadge';
 import { AQIGauge } from '../components/AQIGauge';
 import { ThreeDIcon } from '../components/ThreeDIcon';
@@ -43,6 +46,7 @@ import { CinematicHeroSection } from '../components/CinematicHeroSection';
 import { EnvironmentalMetricGrid } from '../components/EnvironmentalMetricGrid';
 import { playCyberClick } from '../utils/audioSystem';
 import { useAuth } from '../context/AuthContext';
+import { usePreferences } from '../context/PreferencesContext';
 
 interface DashboardPageProps {
   summary: CurrentSummary | null;
@@ -65,7 +69,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [showComparison, setShowComparison] = useState(false);
   const [showExposureModal, setShowExposureModal] = useState(false);
+  const [trendPollutant, setTrendPollutant] = useState<'avg_aqi' | 'avg_pm25' | 'avg_pm10' | 'avg_no2'>('avg_aqi');
+  const [trendAgg, setTrendAgg] = useState<'daily' | 'weekly'>('daily');
+  const [trendData, setTrendData] = useState<HistoricalAnalytics | null>(null);
+  const [stateStats, setStateStats] = useState<StateAnalyticsItem[]>([]);
+  const [recentAlerts, setRecentAlerts] = useState<AlertItem[]>([]);
   const { favorites, toggleFavorite } = useAuth();
+  const { prefs } = usePreferences();
+
+  useEffect(() => {
+    let active = true;
+    const cityFilter = selectedCity !== 'All' ? selectedCity : undefined;
+    api.getHistoricalSummary(undefined, cityFilter, trendAgg)
+      .then((res) => { if (active) setTrendData(res); })
+      .catch(() => { if (active) setTrendData(null); });
+    return () => { active = false; };
+  }, [selectedCity, trendAgg]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.getStateAnalytics().catch(() => ({ states: [] })),
+      api.getAlerts(undefined, false, undefined, false).catch(() => ({ recent_alerts: [] })),
+    ]).then(([stRes, alRes]) => {
+      if (!active) return;
+      setStateStats(stRes.states || []);
+      setRecentAlerts((alRes.recent_alerts || []).slice(0, 4));
+    });
+    return () => { active = false; };
+  }, [selectedCity]);
 
   const formatFreshness = (isoDate?: string) => {
     if (!isoDate) return 'Recently';
@@ -96,10 +128,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const highest = summary.highest_polluted_station;
   const cleanest = summary.cleanest_station;
   const primaryReading = summary.readings[0];
-  const currentPm25 = primaryReading?.pm25 || 74.2;
-  const currentPm10 = primaryReading?.pm10 || 128.5;
-  const currentTemp = primaryReading?.temperature || 28.5;
-  const currentWind = primaryReading?.wind_speed || 8.2;
+  const currentPm25 = primaryReading?.pm25;
+  const currentPm10 = primaryReading?.pm10;
+  const currentTemp = primaryReading?.temperature;
+  const currentWind = primaryReading?.wind_speed;
 
   return (
     <div className="space-y-6">
@@ -145,10 +177,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         overallAqi={Math.round(summary.overall_aqi)}
         overallCategory={summary.overall_category}
         stationCount={summary.readings.length}
-        pm25={currentPm25}
-        pm10={currentPm10}
-        temperature={currentTemp}
-        windSpeed={currentWind}
+        pm25={currentPm25 ?? undefined}
+        pm10={currentPm10 ?? undefined}
+        temperature={currentTemp ?? undefined}
+        windSpeed={currentWind ?? undefined}
         lastUpdated={formatFreshness(summary.last_updated)}
         isFavorite={favorites.includes(selectedCity)}
         onToggleFavorite={() => toggleFavorite(selectedCity)}
@@ -194,56 +226,54 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       />
 
       {/* Overview Radar Speedometer + Quick Command Launchpad */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 glass-panel border border-emerald-500/25 rounded-3xl p-6 lg:p-8 shadow-2xl relative overflow-hidden">
-        {/* Glow backdrop decorative orbs */}
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-mint-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 glass-panel border border-emerald-500/20 rounded-3xl p-6 lg:p-8 relative overflow-hidden">
         {/* Left Side: Overview & Description */}
         <div className="lg:col-span-7 flex flex-col justify-between space-y-6 z-10">
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-mint-400 text-xs font-bold uppercase tracking-wider font-mono">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
-              <span>Real-Time Atmospheric Intelligence Core</span>
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-mint-300 text-xs font-bold uppercase tracking-wider font-mono">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>Atmospheric Monitoring Overview</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-              {selectedCity === 'All' ? 'National Smart Cities Overview' : `${selectedCity} Microclimate`}
+              {selectedCity === 'All' ? 'India Monitoring Network' : `${selectedCity} Air Quality`}
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
-              Synthesizing continuous ambient observations across {summary.readings.length} CAAQMS statutory towers with boundary-layer meteorology.
+              Aggregated across {summary.readings.length} reporting stations using CPCB NAQI sub-index breakpoints.
             </p>
           </div>
 
           {/* Quick Metrics Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
-            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-900/40 backdrop-blur-md">
+            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-500/15">
               <span className="text-[10px] text-slate-400 uppercase font-mono font-bold tracking-wider">
                 Reporting Nodes
               </span>
-              <div className="text-xl font-black text-white mt-0.5">
+              <div className="text-xl font-black text-white mt-0.5 tabular-nums">
                 {summary.readings.length} Stations
               </div>
-              <span className="text-[11px] text-emerald-400 font-medium">100% Online</span>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-900/40 backdrop-blur-md">
-              <span className="text-[10px] text-slate-400 uppercase font-mono font-bold tracking-wider">
-                Dominant Stressor
+              <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                {primaryReading?.data_source === 'sample_dataset' ? 'Dataset Baseline' : 'Active'}
               </span>
-              <div className="text-xl font-black text-mint-400 mt-0.5 uppercase font-mono">
-                PM2.5 / PM10
-              </div>
-              <span className="text-[11px] text-slate-400">Micro-particulates</span>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-900/40 backdrop-blur-md col-span-2 sm:col-span-1">
+            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-500/15">
               <span className="text-[10px] text-slate-400 uppercase font-mono font-bold tracking-wider">
-                Risk Classification
+                Primary Pollutant
+              </span>
+              <div className="text-xl font-black text-cyan-700 dark:text-cyan-300 mt-0.5 uppercase font-mono">
+                {primaryReading?.primary_pollutant || '—'}
+              </div>
+              <span className="text-[11px] text-slate-400">Dominant sub-index</span>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-forest-950/70 border border-emerald-500/15 col-span-2 sm:col-span-1">
+              <span className="text-[10px] text-slate-400 uppercase font-mono font-bold tracking-wider">
+                CPCB Category
               </span>
               <div className="text-xl font-black text-white mt-0.5 truncate">
                 {summary.overall_category}
               </div>
-              <span className="text-[11px] text-slate-400">CPCB NAQI Scale</span>
+              <span className="text-[11px] text-slate-400">NAQI Classification</span>
             </div>
           </div>
 
@@ -455,7 +485,126 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </ThreeDCard>
       </div>
 
+      {/* Interactive Trend Chart + State-wise Mini Comparison */}
+      <RevealOnScroll>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 p-6 rounded-3xl glass-panel border border-emerald-500/20 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-emerald-500/15">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-emerald-500" />
+                  Pollution Trend — {selectedCity === 'All' ? 'All India' : selectedCity}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {trendData?.trend_summary
+                    ? `Trend: ${trendData.trend_summary.direction} (${trendData.trend_summary.change_percent > 0 ? '+' : ''}${trendData.trend_summary.change_percent}%) • ${trendData.total_records.toLocaleString()} records`
+                    : 'Historical observations from database'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex bg-forest-900/60 border border-emerald-500/15 rounded-lg p-0.5 text-[11px]">
+                  {(['daily', 'weekly'] as const).map((agg) => (
+                    <button
+                      key={agg}
+                      onClick={() => setTrendAgg(agg)}
+                      className={`px-2.5 py-1 rounded-md capitalize font-semibold ${
+                        trendAgg === agg ? 'bg-emerald-700 text-white preserve-white' : 'text-slate-300'
+                      }`}
+                    >
+                      {agg}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={trendPollutant}
+                  onChange={(e) => setTrendPollutant(e.target.value as any)}
+                  className="px-2.5 py-1 rounded-lg glass-input text-[11px] font-semibold"
+                >
+                  <option value="avg_aqi">AQI</option>
+                  <option value="avg_pm25">PM2.5</option>
+                  <option value="avg_pm10">PM10</option>
+                  <option value="avg_no2">NO₂</option>
+                </select>
+              </div>
+            </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={(trendData?.trend_data || []).slice(-45)}>
+                  <defs>
+                    <linearGradient id="dashTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0F6E4A" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#0F6E4A" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
+                  <XAxis dataKey="period" stroke="#64748b" fontSize={10} />
+                  <YAxis stroke="#64748b" fontSize={11} />
+                  <Tooltip />
+                  <Area type="monotone" dataKey={trendPollutant} stroke="#0F6E4A" strokeWidth={2.5} fill="url(#dashTrendGrad)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 p-6 rounded-3xl glass-panel border border-emerald-500/20 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-emerald-500/15">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <Bell className="w-4 h-4 text-rose-500" />
+                Recent Alerts
+              </h2>
+              <button onClick={() => onNavigate('alerts')} className="text-xs font-semibold text-emerald-600 dark:text-mint-300 hover:underline">
+                View all →
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {recentAlerts.length === 0 ? (
+                <p className="text-xs text-slate-400 py-6 text-center">No active alerts at the moment.</p>
+              ) : (
+                recentAlerts.map((a) => (
+                  <div key={a.id} className="p-3 rounded-xl bg-forest-900/50 border border-emerald-500/15 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white truncate">{a.city_name}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                        {a.severity}
+                      </span>
+                    </div>
+                    <p className="text-slate-300 line-clamp-2">{a.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </RevealOnScroll>
+
+      {/* State-Wise Quick Bar Comparison */}
+      {stateStats.length > 0 && (
+        <div className="p-6 rounded-3xl glass-panel border border-emerald-500/20 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-white">Top Polluted States Snapshot</h2>
+              <p className="text-xs text-slate-400">Latest average AQI across {stateStats.length} monitored Indian states &amp; UTs.</p>
+            </div>
+            <button onClick={() => onNavigate('analytics')} className="text-xs font-semibold text-emerald-600 dark:text-mint-300 hover:underline">
+              Full analytics →
+            </button>
+          </div>
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stateStats.slice(0, 8)}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
+                <XAxis dataKey="state" stroke="#64748b" fontSize={10} />
+                <YAxis stroke="#64748b" fontSize={11} />
+                <Tooltip />
+                <Bar dataKey="avg_aqi" name="Avg AQI" fill="#0F6E4A" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
       {/* 3D Atmospheric Wind & Particulate Flowfield Digital Twin */}
+      {prefs.showFlowfield3D && (
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -482,12 +631,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
         <AtmosphericFlowfield3D
           aqi={summary.overall_aqi}
-          windSpeed={primaryReading?.wind_speed || 8.5}
+          windSpeed={primaryReading?.wind_speed ?? 6}
           windDirection={190}
-          temperature={primaryReading?.temperature || 26}
+          temperature={primaryReading?.temperature ?? 25}
           height="360px"
         />
       </div>
+      )}
 
       {/* Monitoring Stations Grid */}
       <div className="p-6 rounded-3xl glass-panel border border-slate-800 shadow-xl space-y-4">
@@ -588,8 +738,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         isOpen={showExposureModal}
         onClose={() => setShowExposureModal(false)}
         currentAqi={summary.overall_aqi}
-        currentPm25={currentPm25}
-        cityName={selectedCity === 'All' ? 'National Smart Cities' : selectedCity}
+        currentPm25={currentPm25 ?? 0}
+        cityName={selectedCity === 'All' ? 'All Monitored Cities' : selectedCity}
       />
     </div>
   );

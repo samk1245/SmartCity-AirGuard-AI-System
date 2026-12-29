@@ -34,10 +34,10 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
   overallAqi,
   overallCategory,
   stationCount,
-  pm25 = 74,
-  pm10 = 128,
-  temperature = 28.5,
-  windSpeed = 8.2,
+  pm25,
+  pm10,
+  temperature,
+  windSpeed,
   lastUpdated,
   isFavorite = false,
   onToggleFavorite,
@@ -134,7 +134,7 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
               <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">PM2.5</span>
               <div className="mt-1">
                 <span className="text-2xl font-bold text-white">
-                  <AnimatedCounter value={pm25} decimals={1} />
+                  {pm25 != null ? <AnimatedCounter value={pm25} decimals={1} /> : '—'}
                 </span>
                 <span className="text-[11px] block text-emerald-600 dark:text-mint-300 font-mono">µg/m³</span>
               </div>
@@ -144,7 +144,7 @@ export const CinematicHeroSection: React.FC<CinematicHeroSectionProps> = ({
               <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider font-mono">PM10</span>
               <div className="mt-1">
                 <span className="text-2xl font-bold text-white">
-                  <AnimatedCounter value={pm10} decimals={1} />
+                  {pm10 != null ? <AnimatedCounter value={pm10} decimals={1} /> : '—'}
                 </span>
                 <span className="text-[11px] block text-emerald-600 dark:text-mint-300 font-mono">µg/m³</span>
               </div>

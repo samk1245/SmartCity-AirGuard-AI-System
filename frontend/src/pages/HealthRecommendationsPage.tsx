@@ -2,19 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   ShieldAlert,
   Heart,
-  Wind,
   CheckCircle2,
-  AlertTriangle,
-  XCircle,
   HelpCircle,
-  Activity,
-  Baby,
-  PersonStanding,
-  Sparkles,
-  RefreshCw
+  RefreshCw,
+  Clock,
+  AlertCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { CurrentSummary, HealthRecommendationResponse, ActivityItem, VulnerableGroupItem } from '../types';
+import { CurrentSummary, HealthRecommendationResponse } from '../types';
 
 interface HealthRecommendationsPageProps {
   summary: CurrentSummary | null;
@@ -26,12 +21,12 @@ export const HealthRecommendationsPage: React.FC<HealthRecommendationsPageProps>
   selectedCity
 }) => {
   const currentAqi = summary?.overall_aqi ?? 145;
-  const currentCategory = summary?.overall_category ?? 'Moderate';
+  const primaryStationId = summary?.readings[0]?.station_id;
 
   const [activeAqi, setActiveAqi] = useState<number>(currentAqi);
   const [data, setData] = useState<HealthRecommendationResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [selectedProfile, setSelectedProfile] = useState<'general' | 'athlete' | 'child' | 'elderly' | 'asthma'>('general');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveAqi(currentAqi);
@@ -40,14 +35,16 @@ export const HealthRecommendationsPage: React.FC<HealthRecommendationsPageProps>
   const fetchGuidance = async (aqiVal: number) => {
     try {
       setLoading(true);
+      setError(null);
       const res = await api.getHealthRecommendations({
         aqi: aqiVal,
         category: aqiVal <= 50 ? 'Good' : aqiVal <= 100 ? 'Satisfactory' : aqiVal <= 200 ? 'Moderate' : aqiVal <= 300 ? 'Poor' : aqiVal <= 400 ? 'Very Poor' : 'Severe',
-        dominantPollutant: 'pm25'
+        dominantPollutant: summary?.readings[0]?.primary_pollutant || 'pm25',
+        stationId: primaryStationId,
       });
       setData(res);
-    } catch (err) {
-      console.error('Failed to fetch health guidance:', err);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load health recommendations.');
     } finally {
       setLoading(false);
     }
@@ -55,7 +52,7 @@ export const HealthRecommendationsPage: React.FC<HealthRecommendationsPageProps>
 
   useEffect(() => {
     fetchGuidance(activeAqi);
-  }, [activeAqi]);
+  }, [activeAqi, primaryStationId]);
 
   const getAqiColor = (aqi: number) => {
     if (aqi <= 50) return '#10b981';
@@ -128,6 +125,44 @@ export const HealthRecommendationsPage: React.FC<HealthRecommendationsPageProps>
           </div>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Best Forecasted Outdoor Activity Windows */}
+      {data?.best_outdoor_windows && data.best_outdoor_windows.length > 0 && (
+        <div className="p-5 rounded-2xl glass-panel border border-emerald-500/20 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Clock className="w-4 h-4 text-emerald-500" />
+              Best Upcoming Outdoor Windows (Next 24h ML Forecast)
+            </h3>
+            <span className="text-[11px] font-mono text-slate-400">
+              {summary?.readings[0]?.station_name || selectedCity}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {data.best_outdoor_windows.map((w, idx) => (
+              <div key={idx} className="p-3.5 rounded-xl bg-forest-900/50 border border-emerald-500/15 flex items-center justify-between text-xs">
+                <div>
+                  <div className="font-mono font-bold text-cyan-700 dark:text-cyan-300">
+                    {new Date(w.target_time).toLocaleString('en-IN', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">{w.suitability} (+{w.horizon_hours}h)</div>
+                </div>
+                <div className="text-right font-mono">
+                  <div className="text-lg font-black text-white">{Math.round(w.predicted_aqi)}</div>
+                  <div className="text-[10px] text-slate-400">{w.predicted_category}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Primary Status Card & Profile Filter */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -53,14 +53,14 @@ export default {
           700: '#0a2417',
           600: '#164831',
         },
-        // Electric accents refined for environmental intelligence
+        // Electric accents refined for dark forest / pista / subtle cyan palette
         electric: {
-          cyan: '#34d399',     // remapped to mint green for harmony
-          blue: '#10b981',     // remapped to emerald
-          purple: '#6ee7b7',   // remapped to soft mint
-          emerald: '#00e6a0',
-          orange: '#ff9f43',
-          red: '#ff4560',
+          cyan: '#2bb2c4',     // subtle cyan accent for wind/ML/data
+          blue: '#0e7490',     // muted ocean cyan
+          purple: '#6ee7b7',   // soft mint
+          emerald: '#10b981',
+          orange: '#f59e0b',
+          red: '#ef4444',
         },
         aqi: {
           good: "#00E6A0",         // 0-50 (Emerald)

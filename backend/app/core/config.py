@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "airguard-dev-secret-key-change-in-production-9f8e7d6c5b4a"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
+    # Optional Email Alerts (SMTP) - disabled unless SMTP_HOST and SMTP_FROM_EMAIL are set
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_USE_TLS: bool = True
+    ALERT_EMAIL_RECIPIENTS: str = ""
+
     # Performance & Rate Limiting
     RATE_LIMIT_PER_MINUTE: int = 180
     ENABLE_BACKGROUND_REFRESH: bool = True

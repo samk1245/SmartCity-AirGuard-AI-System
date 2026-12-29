@@ -11,6 +11,7 @@ def get_health_recommendations(
     temperature: Optional[float] = None,
     humidity: Optional[float] = None,
     wind_speed: Optional[float] = None,
+    forecast_points: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Generate evidence-based health recommendations and outdoor activity advisories.
@@ -188,6 +189,28 @@ def get_health_recommendations(
         }
     ]
 
+    # Derive recommended outdoor activity windows when forecast data is supplied
+    best_outdoor_windows: List[Dict[str, Any]] = []
+    if forecast_points:
+        ranked = sorted(
+            [p for p in forecast_points if p.get("predicted_aqi") is not None],
+            key=lambda p: float(p["predicted_aqi"]),
+        )[:3]
+        for pt in ranked:
+            t_val = pt.get("target_time")
+            best_outdoor_windows.append({
+                "target_time": t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val),
+                "horizon_hours": pt.get("horizon_hours"),
+                "predicted_aqi": round(float(pt["predicted_aqi"]), 1),
+                "predicted_category": pt.get("predicted_category"),
+                "suitability": (
+                    "Optimal" if float(pt["predicted_aqi"]) <= 50
+                    else "Good" if float(pt["predicted_aqi"]) <= 100
+                    else "Moderate Caution" if float(pt["predicted_aqi"]) <= 200
+                    else "Indoor Preferred"
+                ),
+            })
+
     return {
         "aqi": aqi,
         "category": norm_cat,
@@ -203,6 +226,7 @@ def get_health_recommendations(
         "pollutant_specific_note": pollutant_notes.get(dominant_pollutant.lower(), "Monitor overall particulate levels."),
         "activity_recommendations": act_status,
         "vulnerable_groups": vulnerable_groups,
+        "best_outdoor_windows": best_outdoor_windows,
         "threshold_reference": aqi_thresholds,
         "disclaimer": "This environmental advisory is generated for general public wellness and education based on CPCB NAQI guidelines. It does not replace individualized clinical advice from qualified medical doctors.",
         "source": "CPCB NAQI Standards & Indian National Ambient Health Framework",

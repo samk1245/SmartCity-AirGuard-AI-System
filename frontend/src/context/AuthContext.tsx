@@ -36,9 +36,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('airguard_favorites');
-      return saved ? JSON.parse(saved) : ['Delhi', 'Bengaluru', 'Mumbai'];
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return ['Delhi', 'Bengaluru', 'Mumbai'];
+      return [];
     }
   });
 

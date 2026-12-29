@@ -1,4 +1,6 @@
 import os
+import json
+import shutil
 import joblib
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
@@ -8,33 +10,168 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.database import SessionLocal
-from app.models.models import AirQualityObservation, Station, ForecastRecord
+from app.models.models import AirQualityObservation, Station, ForecastRecord, ModelMetadata
 from app.services.aqi_calculator import get_aqi_category
 from app.ml.preprocessing import FEATURE_COLUMNS
 
 _CACHED_MODEL_BUNDLE = None
+_CACHED_MODEL_PATH: Optional[str] = None
 
 
 def invalidate_model_cache() -> None:
-    """Clears the in-memory cached model bundle after retraining."""
-    global _CACHED_MODEL_BUNDLE
+    """Clears the in-memory cached model bundle after retraining or version switch."""
+    global _CACHED_MODEL_BUNDLE, _CACHED_MODEL_PATH
     _CACHED_MODEL_BUNDLE = None
+    _CACHED_MODEL_PATH = None
 
 
-def get_latest_model_bundle() -> Optional[Dict[str, Any]]:
-    """Loads and caches the active trained model bundle."""
-    global _CACHED_MODEL_BUNDLE
-    if _CACHED_MODEL_BUNDLE is not None:
+def get_latest_model_bundle(db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
+    """Loads and caches the active trained model bundle (respecting active ModelMetadata version)."""
+    global _CACHED_MODEL_BUNDLE, _CACHED_MODEL_PATH
+
+    target_path = os.path.join(settings.MODELS_DIR, "airguard_latest_model.joblib")
+    if db is not None:
+        active_meta = db.query(ModelMetadata).filter(ModelMetadata.is_active == True).first()
+        if active_meta and active_meta.file_path and os.path.exists(active_meta.file_path):
+            target_path = active_meta.file_path
+
+    if _CACHED_MODEL_BUNDLE is not None and _CACHED_MODEL_PATH == target_path:
         return _CACHED_MODEL_BUNDLE
-    latest_path = os.path.join(settings.MODELS_DIR, "airguard_latest_model.joblib")
-    if not os.path.exists(latest_path):
+    if not os.path.exists(target_path):
         return None
     try:
-        _CACHED_MODEL_BUNDLE = joblib.load(latest_path)
+        _CACHED_MODEL_BUNDLE = joblib.load(target_path)
+        _CACHED_MODEL_PATH = target_path
         return _CACHED_MODEL_BUNDLE
     except Exception as e:
         print(f"[ML Predict] Error loading model bundle: {e}")
         return None
+
+
+def list_model_versions(db: Session) -> List[Dict[str, Any]]:
+    """Returns all registered model versions with validation metrics and file availability."""
+    rows = db.query(ModelMetadata).order_by(ModelMetadata.trained_at.desc()).all()
+    versions = []
+    for row in rows:
+        try:
+            metrics = json.loads(row.metrics_json)
+        except Exception:
+            metrics = {}
+        versions.append({
+            "id": row.id,
+            "model_name": row.model_name,
+            "version": row.version,
+            "target_variable": row.target_variable,
+            "trained_at": row.trained_at.isoformat() if row.trained_at else None,
+            "train_samples": row.train_samples,
+            "test_samples": row.test_samples,
+            "metrics": metrics,
+            "file_exists": bool(row.file_path and os.path.exists(row.file_path)),
+            "is_active": bool(row.is_active),
+        })
+    return versions
+
+
+def activate_model_version(db: Session, version: str) -> Dict[str, Any]:
+    """Switches the active serving ML model to a previously trained version."""
+    target = db.query(ModelMetadata).filter(ModelMetadata.version == version).first()
+    if not target:
+        raise ValueError(f"Model version '{version}' not found.")
+    if not target.file_path or not os.path.exists(target.file_path):
+        raise ValueError(f"Serialized artifact for version '{version}' is missing on disk.")
+
+    db.query(ModelMetadata).update({ModelMetadata.is_active: False})
+    target.is_active = True
+    db.commit()
+
+    latest_path = os.path.join(settings.MODELS_DIR, "airguard_latest_model.joblib")
+    try:
+        shutil.copy2(target.file_path, latest_path)
+    except Exception:
+        pass
+    invalidate_model_cache()
+    return {
+        "activated_version": target.version,
+        "model_name": target.model_name,
+        "metrics": json.loads(target.metrics_json),
+    }
+
+
+def audit_forecasts_vs_actuals(db: Session, station_id: int, limit: int = 48) -> Dict[str, Any]:
+    """
+    Compares persisted ForecastRecord entries against actual AirQualityObservation rows
+    at identical target timestamps for a station, computing realized error metrics when
+    overlaps exist.
+    """
+    forecasts = (
+        db.query(ForecastRecord)
+        .filter(ForecastRecord.station_id == station_id)
+        .order_by(ForecastRecord.forecast_target_time.desc())
+        .limit(limit * 2)
+        .all()
+    )
+    if not forecasts:
+        return {"station_id": station_id, "matched_count": 0, "metrics": None, "points": []}
+
+    target_times = [f.forecast_target_time for f in forecasts]
+    actuals = (
+        db.query(AirQualityObservation)
+        .filter(
+            AirQualityObservation.station_id == station_id,
+            AirQualityObservation.timestamp.in_(target_times),
+        )
+        .all()
+    )
+    actual_map = {a.timestamp: a for a in actuals}
+
+    seen_ts = set()
+    points = []
+    y_true = []
+    y_pred = []
+    for f in forecasts:
+        if f.forecast_target_time in seen_ts:
+            continue
+        act = actual_map.get(f.forecast_target_time)
+        if not act:
+            continue
+        seen_ts.add(f.forecast_target_time)
+        err = round(float(f.predicted_aqi - act.aqi), 1)
+        points.append({
+            "timestamp": f.forecast_target_time.isoformat(),
+            "horizon_hours": f.horizon_hours,
+            "actual_aqi": round(float(act.aqi), 1),
+            "predicted_aqi": round(float(f.predicted_aqi), 1),
+            "error": err,
+            "abs_error": round(abs(err), 1),
+            "confidence_lower": f.confidence_lower,
+            "confidence_upper": f.confidence_upper,
+            "model_version": f.model_version,
+        })
+        y_true.append(float(act.aqi))
+        y_pred.append(float(f.predicted_aqi))
+        if len(points) >= limit:
+            break
+
+    points.sort(key=lambda p: p["timestamp"])
+    metrics = None
+    if y_true:
+        yt = np.array(y_true)
+        yp = np.array(y_pred)
+        mae = float(np.mean(np.abs(yp - yt)))
+        rmse = float(np.sqrt(np.mean((yp - yt) ** 2)))
+        bias = float(np.mean(yp - yt))
+        metrics = {
+            "mae": round(mae, 2),
+            "rmse": round(rmse, 2),
+            "mean_bias": round(bias, 2),
+        }
+
+    return {
+        "station_id": station_id,
+        "matched_count": len(points),
+        "metrics": metrics,
+        "points": points,
+    }
 
 def generate_forecast(
     station_id: int, 
@@ -56,7 +193,7 @@ def generate_forecast(
         if not station:
             raise ValueError(f"Station with ID {station_id} not found.")
 
-        bundle = get_latest_model_bundle()
+        bundle = get_latest_model_bundle(db)
         if bundle is None:
             raise RuntimeError("No trained model bundle available. Please train a model first.")
 
@@ -89,13 +226,43 @@ def generate_forecast(
         if hours_since_latest > 24:
             is_stale = True
 
-        # Build rolling series
-        history_aqi = [obs.aqi for obs in recent_obs]
-        history_pm25 = [obs.pm25 or (obs.aqi * 0.7) for obs in recent_obs]
-        curr_temp = latest_obs.temperature or 26.0
-        curr_humidity = latest_obs.humidity or 60.0
-        curr_wind = latest_obs.wind_speed or 8.0
-        curr_rain = latest_obs.rainfall or 0.0
+        # Build rolling series with station-derived medians when recent readings have missing sensors
+        history_aqi = [obs.aqi for obs in recent_obs if obs.aqi is not None]
+        pm25_vals = [obs.pm25 for obs in recent_obs if obs.pm25 is not None]
+        pm25_median = float(np.median(pm25_vals)) if pm25_vals else float(np.median(history_aqi) * 0.6)
+        history_pm25 = [obs.pm25 if obs.pm25 is not None else pm25_median for obs in recent_obs]
+
+        weather_missing_note = False
+        temp_vals = [obs.temperature for obs in recent_obs if obs.temperature is not None]
+        hum_vals = [obs.humidity for obs in recent_obs if obs.humidity is not None]
+        wind_vals = [obs.wind_speed for obs in recent_obs if obs.wind_speed is not None]
+        rain_vals = [obs.rainfall for obs in recent_obs if obs.rainfall is not None]
+
+        if latest_obs.temperature is not None:
+            curr_temp = latest_obs.temperature
+        elif temp_vals:
+            curr_temp = float(np.median(temp_vals))
+        else:
+            curr_temp = 25.0
+            weather_missing_note = True
+
+        if latest_obs.humidity is not None:
+            curr_humidity = latest_obs.humidity
+        elif hum_vals:
+            curr_humidity = float(np.median(hum_vals))
+        else:
+            curr_humidity = 55.0
+            weather_missing_note = True
+
+        if latest_obs.wind_speed is not None:
+            curr_wind = latest_obs.wind_speed
+        elif wind_vals:
+            curr_wind = float(np.median(wind_vals))
+        else:
+            curr_wind = 6.0
+            weather_missing_note = True
+
+        curr_rain = latest_obs.rainfall if latest_obs.rainfall is not None else (float(np.median(rain_vals)) if rain_vals else 0.0)
 
         forecast_points = []
         forecast_records_to_save = []
@@ -223,10 +390,12 @@ def generate_forecast(
 
         caveat_text = (
             "Forecasts are machine learning statistical estimations based on historical patterns "
-            "and meteorological variables; they do not replace official CPCB/IMD public advisories."
+            "and meteorological covariates; they do not replace official CPCB/IMD public advisories."
         )
+        if weather_missing_note:
+            caveat_text += " Missing meteorological sensors were imputed with neutral baseline values."
         if is_stale:
-            caveat_text += f" Warning: Most recent station observation is {hours_since_latest:.1f} hours old."
+            caveat_text += f" Note: Most recent station observation is from {latest_time.strftime('%Y-%m-%d %H:%M')} UTC ({hours_since_latest:.0f}h ago)."
 
         return {
             "station_id": station.id,

@@ -6,8 +6,14 @@ import {
   AlertSummary,
   AlertItem,
   AlertRule,
+  NotificationStatus,
   StationMapItem,
   ModelMetrics,
+  ModelVersionItem,
+  PredictionAuditResponse,
+  HotspotItem,
+  StateAnalyticsItem,
+  CityComparisonHistoryResponse,
   LiveAtmosphericData,
   GeocodingResult,
   GlobePoint,
@@ -22,15 +28,6 @@ import {
   ScoreboardResponse,
   CityComparisonResponse
 } from '../types';
-import {
-  fallbackCities,
-  getFallbackSummary,
-  getFallbackForecast,
-  getFallbackHistorical,
-  getFallbackMapStations,
-  getFallbackAlerts,
-  getFallbackModelMetrics,
-} from './demoFallback';
 
 const API_BASE = '/api';
 
@@ -61,40 +58,29 @@ const authHeaders = (): HeadersInit => {
 export const api = {
   // Health
   async getHealth() {
-    try {
-      const res = await fetch(`${API_BASE}/health`);
-      if (!res.ok) throw new Error('Health check failed');
-      return await res.json();
-    } catch {
-      return { status: 'healthy', project: 'SmartCity AirGuard AI', database_connected: true, active_stations_count: 111, models_available: true };
-    }
+    const res = await fetch(`${API_BASE}/health`);
+    if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+    return await res.json();
   },
 
   // Locations
   async getLocations(): Promise<City[]> {
-    try {
-      const res = await fetch(`${API_BASE}/locations`);
-      if (!res.ok) throw new Error('Failed to load locations');
-      return await res.json();
-    } catch (err) {
-      console.warn('[AirGuard AI] Using high-fidelity station registry fallback (offline/demo mode)', err);
-      return fallbackCities;
-    }
+    const res = await fetch(`${API_BASE}/locations`);
+    if (!res.ok) throw new Error(`Failed to load locations (${res.status})`);
+    return await res.json();
   },
 
   // Current Air Quality
   async getCurrentAirQuality(cityName?: string, stationId?: number): Promise<CurrentSummary> {
-    try {
-      const params = new URLSearchParams();
-      if (cityName && cityName !== 'All') params.append('city_name', cityName);
-      if (stationId) params.append('station_id', stationId.toString());
-      const res = await fetch(`${API_BASE}/air-quality/current?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to fetch current air quality');
-      return await res.json();
-    } catch (err) {
-      console.warn('[AirGuard AI] Using telemetry fallback (offline/demo mode)', err);
-      return getFallbackSummary(cityName);
+    const params = new URLSearchParams();
+    if (cityName && cityName !== 'All') params.append('city_name', cityName);
+    if (stationId) params.append('station_id', stationId.toString());
+    const res = await fetch(`${API_BASE}/air-quality/current?${params.toString()}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to fetch current air quality' }));
+      throw new Error(err.detail || `Request failed (${res.status})`);
     }
+    return await res.json();
   },
 
   // Historical Analytics Summary
@@ -105,85 +91,88 @@ export const api = {
     startDate?: string,
     endDate?: string
   ): Promise<HistoricalAnalytics> {
-    try {
-      const params = new URLSearchParams({ aggregation });
-      if (stationId) params.append('station_id', stationId.toString());
-      if (cityName && cityName !== 'All') params.append('city_name', cityName);
-      if (startDate) params.append('start_date', startDate);
-      if (endDate) params.append('end_date', endDate);
+    const params = new URLSearchParams({ aggregation });
+    if (stationId) params.append('station_id', stationId.toString());
+    if (cityName && cityName !== 'All') params.append('city_name', cityName);
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
 
-      const res = await fetch(`${API_BASE}/air-quality/summary?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to fetch historical analytics');
-      return await res.json();
-    } catch (err) {
-      console.warn('[AirGuard AI] Using historical analytics fallback (offline/demo mode)', err);
-      return getFallbackHistorical(stationId, cityName, aggregation);
-    }
+    const res = await fetch(`${API_BASE}/air-quality/summary?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to fetch historical analytics (${res.status})`);
+    return await res.json();
   },
 
   // Forecast
   async getForecast(stationId: number, horizonHours: number = 24): Promise<ForecastData> {
-    try {
-      const res = await fetch(
-        `${API_BASE}/predictions/forecast?station_id=${stationId}&horizon_hours=${horizonHours}`,
-        { method: 'POST' }
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: 'Failed to generate forecast' }));
-        throw new Error(err.detail || 'Failed to generate forecast');
-      }
-      return await res.json();
-    } catch (err) {
-      console.warn('[AirGuard AI] Using ML forecast trajectory fallback (offline/demo mode)', err);
-      return getFallbackForecast(stationId, horizonHours);
+    const res = await fetch(
+      `${API_BASE}/predictions/forecast?station_id=${stationId}&horizon_hours=${horizonHours}`,
+      { method: 'POST' }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to generate forecast' }));
+      throw new Error(err.detail || `Failed to generate forecast (${res.status})`);
     }
+    return await res.json();
+  },
+
+  // Forecast Audit (Actual vs Predicted)
+  async getPredictionAudit(stationId: number, limit: number = 48): Promise<PredictionAuditResponse> {
+    const res = await fetch(`${API_BASE}/predictions/audit?station_id=${stationId}&limit=${limit}`);
+    if (!res.ok) throw new Error(`Failed to audit predictions (${res.status})`);
+    return await res.json();
   },
 
   // Alerts
-  async getAlerts(severity?: string, isAcknowledged?: boolean): Promise<AlertSummary> {
-    try {
-      const params = new URLSearchParams();
-      if (severity && severity !== 'All') params.append('severity', severity);
-      if (isAcknowledged !== undefined) params.append('is_acknowledged', isAcknowledged.toString());
-      const res = await fetch(`${API_BASE}/alerts?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to fetch alerts');
-      return await res.json();
-    } catch {
-      return getFallbackAlerts();
-    }
+  async getAlerts(
+    severity?: string,
+    isAcknowledged?: boolean,
+    isRead?: boolean,
+    includeDismissed: boolean = false
+  ): Promise<AlertSummary> {
+    const params = new URLSearchParams();
+    if (severity && severity !== 'All') params.append('severity', severity);
+    if (isAcknowledged !== undefined) params.append('is_acknowledged', isAcknowledged.toString());
+    if (isRead !== undefined) params.append('is_read', isRead.toString());
+    if (includeDismissed) params.append('include_dismissed', 'true');
+    const res = await fetch(`${API_BASE}/alerts?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to fetch alerts (${res.status})`);
+    return await res.json();
   },
 
   async acknowledgeAlert(alertId: number): Promise<AlertItem> {
-    try {
-      const res = await fetch(`${API_BASE}/alerts/${alertId}/acknowledge`, { method: 'PATCH' });
-      if (!res.ok) throw new Error('Failed to acknowledge alert');
-      return await res.json();
-    } catch {
-      return {
-        id: alertId,
-        station_id: 1,
-        city_name: 'Delhi',
-        station_name: 'Anand Vihar',
-        severity: 'Critical',
-        alert_type: 'Acknowledged',
-        pollutant: 'PM2.5',
-        measured_value: 382,
-        threshold_value: 300,
-        message: 'Alert acknowledged by environmental command analyst.',
-        triggered_at: new Date().toISOString(),
-        is_acknowledged: true,
-      };
-    }
+    const res = await fetch(`${API_BASE}/alerts/${alertId}/acknowledge`, { method: 'PATCH' });
+    if (!res.ok) throw new Error(`Failed to acknowledge alert (${res.status})`);
+    return await res.json();
+  },
+
+  async markAlertRead(alertId: number): Promise<AlertItem> {
+    const res = await fetch(`${API_BASE}/alerts/${alertId}/read`, { method: 'PATCH' });
+    if (!res.ok) throw new Error(`Failed to mark alert read (${res.status})`);
+    return await res.json();
+  },
+
+  async dismissAlert(alertId: number): Promise<AlertItem> {
+    const res = await fetch(`${API_BASE}/alerts/${alertId}/dismiss`, { method: 'PATCH' });
+    if (!res.ok) throw new Error(`Failed to dismiss alert (${res.status})`);
+    return await res.json();
+  },
+
+  async markAllAlertsRead(): Promise<{ marked_read: number }> {
+    const res = await fetch(`${API_BASE}/alerts/mark-all-read`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Failed to mark all alerts read (${res.status})`);
+    return await res.json();
+  },
+
+  async getNotificationStatus(): Promise<NotificationStatus> {
+    const res = await fetch(`${API_BASE}/alerts/notification-status`);
+    if (!res.ok) throw new Error(`Failed to fetch notification status (${res.status})`);
+    return await res.json();
   },
 
   async getAlertRules(): Promise<AlertRule[]> {
-    try {
-      const res = await fetch(`${API_BASE}/alerts/rules`);
-      if (!res.ok) throw new Error('Failed to load alert rules');
-      return await res.json();
-    } catch {
-      return [];
-    }
+    const res = await fetch(`${API_BASE}/alerts/rules`);
+    if (!res.ok) throw new Error(`Failed to load alert rules (${res.status})`);
+    return await res.json();
   },
 
   async createAlertRule(payload: {
@@ -198,7 +187,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error('Failed to create alert rule');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to create alert rule' }));
+      throw new Error(err.detail || 'Failed to create alert rule');
+    }
     return await res.json();
   },
 
@@ -207,7 +199,7 @@ export const api = {
     if (!res.ok) throw new Error('Failed to delete alert rule');
   },
 
-  async evaluateAlertRules(): Promise<{ evaluated_rules: number; triggered_alerts: number }> {
+  async evaluateAlertRules(): Promise<{ evaluated_rules: number; triggered_alerts: number; emails_sent?: number }> {
     const res = await fetch(`${API_BASE}/alerts/evaluate`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to evaluate alert rules');
     return await res.json();
@@ -215,35 +207,45 @@ export const api = {
 
   // Map Stations
   async getMapStations(cityName?: string): Promise<{ stations: StationMapItem[]; city_centers: Record<string, { lat: number; lng: number }> }> {
-    try {
-      const params = new URLSearchParams();
-      if (cityName && cityName !== 'All') params.append('city_name', cityName);
-      const res = await fetch(`${API_BASE}/map/stations?${params.toString()}`);
-      if (!res.ok) throw new Error('Failed to fetch map stations');
-      return await res.json();
-    } catch {
-      return getFallbackMapStations();
-    }
+    const params = new URLSearchParams();
+    if (cityName && cityName !== 'All') params.append('city_name', cityName);
+    const res = await fetch(`${API_BASE}/map/stations?${params.toString()}`);
+    if (!res.ok) throw new Error(`Failed to fetch map stations (${res.status})`);
+    return await res.json();
   },
 
   // ML Models
   async getModelMetrics(): Promise<ModelMetrics> {
-    try {
-      const res = await fetch(`${API_BASE}/models/metrics`);
-      if (!res.ok) throw new Error('Failed to fetch model metrics');
-      return await res.json();
-    } catch {
-      return getFallbackModelMetrics();
-    }
+    const res = await fetch(`${API_BASE}/models/metrics`);
+    if (!res.ok) throw new Error(`Failed to fetch model metrics (${res.status})`);
+    return await res.json();
   },
 
-  async triggerTrainModel(modelType: string = 'HistGradientBoosting'): Promise<any> {
+  async getModelVersions(): Promise<{ total: number; versions: ModelVersionItem[] }> {
+    const res = await fetch(`${API_BASE}/models/versions`);
+    if (!res.ok) throw new Error(`Failed to fetch model versions (${res.status})`);
+    return await res.json();
+  },
+
+  async activateModelVersion(version: string): Promise<{ activated_version: string; model_name: string }> {
+    const res = await fetch(`${API_BASE}/models/activate/${encodeURIComponent(version)}`, { method: 'POST' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to activate version' }));
+      throw new Error(err.detail || 'Failed to activate version');
+    }
+    return await res.json();
+  },
+
+  async triggerTrainModel(modelType: string = 'HistGradientBoosting', testSizeRatio: number = 0.2): Promise<any> {
     const res = await fetch(`${API_BASE}/models/train`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_type: modelType, test_size_ratio: 0.2, target_pollutant: 'aqi' })
+      body: JSON.stringify({ model_type: modelType, test_size_ratio: testSizeRatio, target_pollutant: 'aqi' })
     });
-    if (!res.ok) throw new Error('Model training request failed');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Model training request failed' }));
+      throw new Error(err.detail || 'Model training request failed');
+    }
     return res.json();
   },
 
@@ -383,6 +385,7 @@ export const api = {
     temperature?: number;
     humidity?: number;
     windSpeed?: number;
+    stationId?: number;
   }): Promise<HealthRecommendationResponse> {
     const query = new URLSearchParams({
       aqi: params.aqi.toString(),
@@ -392,6 +395,7 @@ export const api = {
     if (params.temperature !== undefined) query.append('temperature', params.temperature.toString());
     if (params.humidity !== undefined) query.append('humidity', params.humidity.toString());
     if (params.windSpeed !== undefined) query.append('wind_speed', params.windSpeed.toString());
+    if (params.stationId !== undefined) query.append('station_id', params.stationId.toString());
 
     const res = await fetch(`${API_BASE}/health-recommendations?${query.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch health recommendations');
@@ -430,22 +434,35 @@ export const api = {
     return res.json();
   },
 
-  // Atmospheric Boundary Layer & Inversion Telemetry
+  async compareCitiesHistory(
+    cities: string[],
+    aggregation: string = 'daily',
+    startDate?: string,
+    endDate?: string
+  ): Promise<CityComparisonHistoryResponse> {
+    const params = new URLSearchParams({
+      cities: cities.join(','),
+      aggregation,
+    });
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
+    const res = await fetch(`${API_BASE}/air-quality/compare/history?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to compare city historical trends');
+    return res.json();
+  },
+
+  // Atmospheric Boundary Layer & Inversion Telemetry (matches backend parameter names)
   async getAtmosphericInversion(params: {
-    temperature_c?: number;
-    wind_speed_ms?: number;
-    solar_radiation_wm2?: number;
-    cloud_cover_pct?: number;
-    is_daytime?: boolean;
-    boundary_layer_height_m?: number;
+    temperature?: number;
+    humidity?: number;
+    wind_speed?: number;
+    hour?: number;
   } = {}) {
     const query = new URLSearchParams();
-    if (params.temperature_c !== undefined) query.append('temperature_c', params.temperature_c.toString());
-    if (params.wind_speed_ms !== undefined) query.append('wind_speed_ms', params.wind_speed_ms.toString());
-    if (params.solar_radiation_wm2 !== undefined) query.append('solar_radiation_wm2', params.solar_radiation_wm2.toString());
-    if (params.cloud_cover_pct !== undefined) query.append('cloud_cover_pct', params.cloud_cover_pct.toString());
-    if (params.is_daytime !== undefined) query.append('is_daytime', params.is_daytime.toString());
-    if (params.boundary_layer_height_m !== undefined) query.append('boundary_layer_height_m', params.boundary_layer_height_m.toString());
+    if (params.temperature !== undefined) query.append('temperature', params.temperature.toString());
+    if (params.humidity !== undefined) query.append('humidity', params.humidity.toString());
+    if (params.wind_speed !== undefined) query.append('wind_speed', params.wind_speed.toString());
+    if (params.hour !== undefined) query.append('hour', params.hour.toString());
 
     const res = await fetch(`${API_BASE}/atmospheric/inversion?${query.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch atmospheric inversion data');
@@ -472,9 +489,15 @@ export const api = {
     return res.json();
   },
 
-  async getHotspots(thresholdAqi: number = 150, limit: number = 15) {
+  async getHotspots(thresholdAqi: number = 150, limit: number = 15): Promise<{ threshold_aqi: number; total_hotspots: number; hotspots: HotspotItem[] }> {
     const res = await fetch(`${API_BASE}/analytics/hotspots?threshold_aqi=${thresholdAqi}&limit=${limit}`);
     if (!res.ok) throw new Error('Failed to fetch pollution hotspots');
+    return res.json();
+  },
+
+  async getStateAnalytics(): Promise<{ total_states: number; states: StateAnalyticsItem[] }> {
+    const res = await fetch(`${API_BASE}/analytics/states`);
+    if (!res.ok) throw new Error('Failed to fetch state analytics');
     return res.json();
   },
 
@@ -486,12 +509,20 @@ export const api = {
     return res.json();
   },
 
-  getReportExportUrl(cityName: string, reportType: string, format: 'csv' | 'pdf') {
+  getReportExportUrl(
+    cityName: string,
+    reportType: string,
+    format: 'csv' | 'pdf',
+    options?: { startDate?: string; endDate?: string; cities?: string[] }
+  ) {
     const params = new URLSearchParams({
       city_name: cityName,
       report_type: reportType,
       format,
     });
+    if (options?.startDate) params.append('start_date', options.startDate);
+    if (options?.endDate) params.append('end_date', options.endDate);
+    if (options?.cities && options.cities.length > 0) params.append('cities', options.cities.join(','));
     return `${API_BASE}/reports/export?${params.toString()}`;
   },
 

@@ -131,7 +131,13 @@ class AlertRecord(Base):
     threshold_value = Column(Float, nullable=False)
     
     message = Column(Text, nullable=False)
+    health_recommendation = Column(Text, nullable=True)
+    event_key = Column(String(180), nullable=True, index=True)
     triggered_at = Column(DateTime, default=datetime.utcnow, index=True)
+    is_read = Column(Boolean, default=False)
+    read_at = Column(DateTime, nullable=True)
+    is_dismissed = Column(Boolean, default=False)
+    dismissed_at = Column(DateTime, nullable=True)
     is_acknowledged = Column(Boolean, default=False)
     acknowledged_at = Column(DateTime, nullable=True)
 
