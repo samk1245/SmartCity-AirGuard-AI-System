@@ -12,6 +12,7 @@ import { City, CurrentSummary } from './types';
 import { api } from './services/api';
 import { AuthProvider } from './context/AuthContext';
 import { PreferencesProvider, usePreferences } from './context/PreferencesContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { AuthModal } from './components/AuthModal';
 
 // Route-level code splitting for faster initial load
@@ -57,7 +58,8 @@ const PageFallback: React.FC = () => (
 );
 
 const AppContent: React.FC = () => {
-  const { prefs } = usePreferences();
+  const { prefs, setTheme, toggleColorMode } = usePreferences();
+  const toast = useToast();
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [cities, setCities] = useState<City[]>([]);
   const [selectedCity, setSelectedCity] = useState<string>(prefs.defaultCity || 'All');
@@ -69,14 +71,6 @@ const AppContent: React.FC = () => {
   const [mapFocusCoord, setMapFocusCoord] = useState<{ lat: number; lng: number } | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      const saved = localStorage.getItem('airguard_theme');
-      return saved === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  });
 
   const [streetViewTarget, setStreetViewTarget] = useState<{
     lat: number;
@@ -110,7 +104,7 @@ const AppContent: React.FC = () => {
     loadInitialData();
   }, [loadInitialData]);
 
-  const handleRefresh = useCallback(async () => {
+  const handleRefresh = useCallback(async (silent: boolean = false) => {
     try {
       setIsRefreshing(true);
       setApiError(null);
@@ -118,18 +112,24 @@ const AppContent: React.FC = () => {
         selectedCity !== 'All' ? selectedCity : undefined
       );
       setSummary(sum);
+      if (!silent) {
+        toast.success('Telemetry synced', `Updated readings for ${selectedCity === 'All' ? 'all monitored stations' : selectedCity}.`);
+      }
     } catch (err: any) {
       setApiError(err.message || 'Refresh failed.');
+      if (!silent) {
+        toast.error('Refresh failed', err.message || 'Unable to reach backend API.');
+      }
     } finally {
       setIsRefreshing(false);
     }
-  }, [selectedCity]);
+  }, [selectedCity, toast]);
 
   // Real auto-refresh strictly driven by user preference (0 = manual only)
   useEffect(() => {
     if (!prefs.autoRefreshMinutes || prefs.autoRefreshMinutes <= 0) return;
     const ms = prefs.autoRefreshMinutes * 60 * 1000;
-    const id = setInterval(handleRefresh, ms);
+    const id = setInterval(() => handleRefresh(true), ms);
     return () => clearInterval(id);
   }, [prefs.autoRefreshMinutes, handleRefresh]);
 
@@ -166,26 +166,16 @@ const AppContent: React.FC = () => {
   };
 
   const handleToggleTheme = () => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem('airguard_theme', next);
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
+    toggleColorMode();
   };
 
   const primaryReading = summary?.readings[0];
 
   return (
-    <div
-      className={`min-h-screen flex flex-col font-sans selection:bg-emerald-600 selection:text-white relative overflow-x-hidden ${
-        theme === 'light' ? 'light bg-[#F4F8F5] text-[#0B3323]' : 'bg-[#061A12] text-[#F2F7F4]'
-      }`}
-    >
-      {theme === 'dark' && <AtmosphericCanvas aqi={summary ? summary.overall_aqi : 100} />}
+    <div className="min-h-screen flex flex-col font-sans theme-root selection:bg-emerald-600 selection:text-white relative overflow-x-hidden">
+      {prefs.colorMode === 'dark' && prefs.themeId !== 'high-contrast' && (
+        <AtmosphericCanvas aqi={summary ? summary.overall_aqi : 100} />
+      )}
 
       <GlobalSearchModal
         isOpen={isSearchOpen}
@@ -217,13 +207,15 @@ const AppContent: React.FC = () => {
         onSelectCity={setSelectedCity}
         unreadAlertsCount={summary?.active_alerts_count || 0}
         onOpenAlerts={() => setCurrentTab('alerts')}
-        onRefresh={handleRefresh}
+        onRefresh={() => handleRefresh(false)}
         isRefreshing={isRefreshing}
         onOpenGlobalSearch={() => setIsSearchOpen(true)}
         onNavigateToShowcase={() => setCurrentTab('showcase')}
         onNavigateToEarth3D={() => setCurrentTab('earth3d')}
         onNavigateToStreetView={handleNavigateToCurrentLocationStreetView}
-        theme={theme}
+        theme={prefs.colorMode}
+        themeId={prefs.themeId}
+        onSelectTheme={setTheme}
         onToggleTheme={handleToggleTheme}
         onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
       />
@@ -437,7 +429,9 @@ const AppContent: React.FC = () => {
 export const App: React.FC = () => (
   <AuthProvider>
     <PreferencesProvider>
-      <AppContent />
+      <ToastProvider>
+        <AppContent />
+      </ToastProvider>
     </PreferencesProvider>
   </AuthProvider>
 );

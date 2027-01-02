@@ -110,19 +110,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Group 2: Advanced Digital Twins & Interactive Physics
   const immersiveTwinItems: SidebarMenuItem[] = [
-    { id: 'ecoshield', label: 'Eco-Shield & Fluid Wave', icon: Droplets, badge: 'FLUID', badgeColor: 'bg-emerald-500/25 text-mint-300 border border-emerald-400/40' },
-    { id: 'earth3d', label: '3D Earth & Atmosphere', icon: Globe, badge: '3D', badgeColor: 'bg-mint-500/20 text-pista-200 border border-mint-400/40' },
-    { id: 'plume', label: '3D Plume Dispersion', icon: Wind, badge: 'PHYSICS', badgeColor: 'bg-teal-500/25 text-teal-200 border border-teal-400/40' },
-    { id: 'streetview', label: '360° Street View', icon: Compass, badge: '360°', badgeColor: 'bg-emerald-500/25 text-mint-300 border border-emerald-400/40' },
-    { id: 'scenario', label: '"What-If" Policy Studio', icon: Sliders, badge: 'SIM', badgeColor: 'bg-mint-500/20 text-pista-300 border border-mint-400/40' },
-    { id: 'travel', label: 'Travel Air Guard', icon: Plane, badge: 'TRIP', badgeColor: 'bg-emerald-500/25 text-mint-200 border border-emerald-400/40' },
-    { id: 'scoreboard', label: 'India AQI Scoreboard', icon: Trophy, badge: 'RANK', badgeColor: 'bg-amber-500/25 text-amber-300 border border-amber-400/40' },
-    { id: 'explorer', label: 'City & State Directory', icon: Building2, badge: '36 States', badgeColor: 'bg-mint-500/20 text-pista-300 border border-mint-400/40' },
+    { id: 'ecoshield', label: 'Eco-Shield & Fluid Wave', icon: Droplets, badge: 'FLUID', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
+    { id: 'earth3d', label: '3D Earth & Atmosphere', icon: Globe, badge: '3D', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
+    { id: 'plume', label: '3D Plume Dispersion', icon: Wind, badge: 'PHYSICS', badgeColor: 'bg-teal-500/15 text-teal-700 dark:text-teal-200 border border-teal-500/35' },
+    { id: 'streetview', label: '360° Street View', icon: Compass, badge: '360°', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
+    { id: 'scenario', label: '"What-If" Policy Studio', icon: Sliders, badge: 'SIM', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
+    { id: 'travel', label: 'Travel Air Guard', icon: Plane, badge: 'TRIP', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
+    { id: 'scoreboard', label: 'India AQI Scoreboard', icon: Trophy, badge: 'RANK', badgeColor: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35' },
+    { id: 'explorer', label: 'City & State Directory', icon: Building2, badge: '36 States', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
   ];
 
   // Group 3: Analytics & System Tools
   const toolItems: SidebarMenuItem[] = [
-    { id: 'nearby', label: 'Nearby Station Radar', icon: Radio, badge: 'GPS', badgeColor: 'bg-emerald-500/25 text-mint-300 border border-emerald-400/40' },
+    { id: 'nearby', label: 'Nearby Station Radar', icon: Radio, badge: 'GPS', badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-mint-300 border border-emerald-500/35' },
     { id: 'pollutants', label: 'Pollutant Deep Dive', icon: Layers },
     { id: 'health', label: 'Health & Activity Planner', icon: Heart },
     { id: 'historical', label: 'Historical Analytics', icon: LineChart },
