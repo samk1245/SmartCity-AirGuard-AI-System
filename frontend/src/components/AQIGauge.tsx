@@ -90,7 +90,7 @@ export const AQIGauge: React.FC<AQIGaugeProps> = ({
         <path
           d="M 25 150 A 115 115 0 0 1 255 150"
           fill="none"
-          stroke="rgba(4, 18, 11, 0.95)"
+          stroke="rgba(148, 163, 184, 0.22)"
           strokeWidth="22"
           strokeLinecap="round"
         />
@@ -163,33 +163,33 @@ export const AQIGauge: React.FC<AQIGaugeProps> = ({
           {/* Needle body */}
           <polygon
             points="137.5,150 142.5,150 141,45 139,45"
-            fill="#f8fafc"
-            stroke="#cbd5e1"
-            strokeWidth="0.5"
+            fill="#e2e8f0"
+            stroke="#475569"
+            strokeWidth="0.75"
           />
-          {/* Needle glowing tip */}
+          {/* Needle tip */}
           <polygon points="140,43 142.5,50 137.5,50" fill="#10B981" />
         </g>
 
-        {/* Center Spatial Glass Chrome Hub */}
-        <circle cx="140" cy="150" r="16" fill="#04120b" stroke="rgba(16,185,129,0.4)" strokeWidth="2.5" />
-        <circle cx="140" cy="150" r="10" fill="#10B981" opacity="0.85" />
+        {/* Center Bezel Hub */}
+        <circle cx="140" cy="150" r="16" fill="rgba(15, 23, 42, 0.9)" stroke="rgba(16,185,129,0.45)" strokeWidth="2.5" />
+        <circle cx="140" cy="150" r="10" fill="#10B981" opacity="0.9" />
         <circle cx="140" cy="150" r="4.5" fill="#ffffff" />
       </svg>
 
       {/* Numerical read-out & Category Pill */}
       <div className="-mt-8 text-center relative z-20">
         <div className="flex items-baseline justify-center gap-1.5">
-          <span className="text-4xl sm:text-5xl font-black text-white tracking-tight drop-shadow-md font-sans">
+          <span className="text-4xl sm:text-5xl font-black text-white tracking-tight font-sans">
             {Math.round(aqi)}
           </span>
-          <span className="text-xs text-mint-400 font-bold uppercase font-mono tracking-wider">AQI</span>
+          <span className="text-xs text-emerald-500 font-bold uppercase font-mono tracking-wider">AQI</span>
         </div>
         <div className="mt-1.5">
           <span
             className={`inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold border shadow-glass backdrop-blur-md ${styles.bg}`}
           >
-            <span className={`w-2 h-2 rounded-full mr-2 animate-ping ${styles.dot}`} />
+            <span className={`w-2 h-2 rounded-full mr-2 ${styles.dot}`} />
             {category}
           </span>
         </div>
