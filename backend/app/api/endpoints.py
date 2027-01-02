@@ -5,8 +5,8 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
-from sqlalchemy import func, desc
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, desc, extract
 
 from app.db.database import get_db
 from app.models.models import (
@@ -38,6 +38,8 @@ from app.services.health_recommendations import get_health_recommendations
 from app.services.atmospheric_inversion_service import calculate_boundary_layer_dynamics
 from app.services.travel_advisor_service import analyze_travel_route
 from app.services.report_service import build_environmental_csv, build_environmental_pdf
+from app.services.anomaly_service import detect_pollution_anomalies
+from app.services.zone_insights_service import get_zone_pollution_insights
 from app.ml.train import train_and_save_model
 from app.ml.predict import (
     generate_forecast,
@@ -45,6 +47,7 @@ from app.ml.predict import (
     list_model_versions,
     activate_model_version,
     audit_forecasts_vs_actuals,
+    backtest_station_predictions,
 )
 from app.core.config import settings
 from app.core.cache import api_cache
@@ -95,7 +98,11 @@ def health_check(db: Session = Depends(get_db)):
 # 2. Locations (Cities & Monitoring Stations)
 @router.get("/locations", response_model=List[CityResponse], tags=["Locations"])
 def get_locations(db: Session = Depends(get_db)):
-    cities = db.query(City).all()
+    cached = api_cache.get("locations_all")
+    if cached is not None:
+        return cached
+
+    cities = db.query(City).options(joinedload(City.stations)).all()
     result = []
     for city in cities:
         stations = [
@@ -123,6 +130,7 @@ def get_locations(db: Session = Depends(get_db)):
                 stations=stations
             )
         )
+    api_cache.set("locations_all", result, ttl=60.0)
     return result
 
 # 3. Current Air Quality Dashboard Overview
@@ -132,7 +140,12 @@ def get_current_air_quality(
     station_id: Optional[int] = None,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Station).filter(Station.is_active == True)
+    cache_key = f"current_aq:{city_name or 'all'}:{station_id or 'all'}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    query = db.query(Station).options(joinedload(Station.city)).filter(Station.is_active == True)
     if city_name:
         query = query.join(City).filter(City.name.ilike(f"%{city_name}%"))
     if station_id:
@@ -180,10 +193,15 @@ def get_current_air_quality(
     highest_station = max(readings, key=lambda r: r.aqi)
     lowest_station = min(readings, key=lambda r: r.aqi)
 
-    unread_alerts = db.query(AlertRecord).filter(AlertRecord.is_acknowledged == False).count()
+    unread_alerts = (
+        db.query(AlertRecord)
+        .filter((AlertRecord.is_dismissed == False) | (AlertRecord.is_dismissed == None))
+        .filter(AlertRecord.is_acknowledged == False)
+        .count()
+    )
     latest_update = max(r.timestamp for r in readings)
 
-    return CurrentAirQualitySummary(
+    result = CurrentAirQualitySummary(
         overall_aqi=avg_aqi,
         overall_category=overall_cat,
         highest_polluted_station={
@@ -203,6 +221,8 @@ def get_current_air_quality(
         last_updated=latest_update,
         active_alerts_count=unread_alerts
     )
+    api_cache.set(cache_key, result, ttl=15.0)
+    return result
 
 # 4. Historical Trends and Summary Analytics
 @router.get("/air-quality/summary", response_model=HistoricalAnalyticsResponse, tags=["Historical Analytics"])
@@ -214,15 +234,18 @@ def get_historical_summary(
     aggregation: str = Query("daily", pattern="^(hourly|daily|weekly|monthly)$"),
     db: Session = Depends(get_db)
 ):
-    analytics = get_historical_analytics(
-        db=db,
-        station_id=station_id,
-        city_name=city_name,
-        start_date=start_date,
-        end_date=end_date,
-        aggregation=aggregation
-    )
-    return analytics
+    try:
+        analytics = get_historical_analytics(
+            db=db,
+            station_id=station_id,
+            city_name=city_name,
+            start_date=start_date,
+            end_date=end_date,
+            aggregation=aggregation
+        )
+        return analytics
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 # 5. Export Historical Observations to CSV
 @router.get("/data/export", tags=["Data Integration"])
@@ -301,6 +324,7 @@ def train_model_endpoint(req: ModelTrainRequest, db: Session = Depends(get_db)):
             test_ratio=req.test_size_ratio,
             target_col=req.target_pollutant
         )
+        api_cache.invalidate()
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Model training failed: {str(e)}")
@@ -321,6 +345,9 @@ def get_model_metrics(db: Session = Depends(get_db)):
     feature_importances = []
     pm25_metrics = None
     pm10_metrics = None
+    pollutant_metrics = None
+    cv_metrics = None
+    model_comparison = []
     residuals_summary = None
     residual_histogram = []
     data_quality = None
@@ -329,6 +356,9 @@ def get_model_metrics(db: Session = Depends(get_db)):
         feature_importances = bundle.get("feature_importances", [])
         pm25_metrics = bundle.get("pm25_metrics")
         pm10_metrics = bundle.get("pm10_metrics")
+        pollutant_metrics = bundle.get("pollutant_metrics")
+        cv_metrics = bundle.get("cv_metrics")
+        model_comparison = bundle.get("model_comparison", [])
         residuals_summary = bundle.get("residuals_summary")
         residual_histogram = bundle.get("residual_histogram", [])
         data_quality = bundle.get("data_quality")
@@ -341,8 +371,11 @@ def get_model_metrics(db: Session = Depends(get_db)):
         "train_samples": meta.train_samples,
         "test_samples": meta.test_samples,
         "metrics": metrics,
+        "cv_metrics": cv_metrics,
+        "model_comparison": model_comparison,
         "pm25_metrics": pm25_metrics,
         "pm10_metrics": pm10_metrics,
+        "pollutant_metrics": pollutant_metrics,
         "features_used": features,
         "feature_importances": feature_importances,
         "residuals_summary": residuals_summary,
@@ -350,6 +383,21 @@ def get_model_metrics(db: Session = Depends(get_db)):
         "data_quality": data_quality,
         "actual_vs_predicted_sample": sample_points,
         "is_active": meta.is_active
+    }
+
+
+@router.get("/models/comparison", tags=["Machine Learning"])
+def get_model_comparison(db: Session = Depends(get_db)):
+    """Return benchmark comparisons across HistGradientBoosting, RandomForest, ExtraTrees, and Ridge."""
+    bundle = get_latest_model_bundle(db)
+    if not bundle:
+        raise HTTPException(status_code=404, detail="No active trained model found.")
+    return {
+        "active_version": bundle.get("version"),
+        "active_model": bundle.get("model_type"),
+        "cv_metrics": bundle.get("cv_metrics"),
+        "models": bundle.get("model_comparison", []),
+        "pollutant_metrics": bundle.get("pollutant_metrics", {}),
     }
 
 
@@ -420,6 +468,7 @@ def acknowledge_alert_endpoint(alert_id: int, db: Session = Depends(get_db)):
     alert = acknowledge_alert(db=db, alert_id=alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail="Alert record not found.")
+    api_cache.invalidate("current_aq:")
     return AlertItem.model_validate(alert)
 
 
@@ -436,6 +485,7 @@ def dismiss_alert_endpoint(alert_id: int, db: Session = Depends(get_db)):
     alert = dismiss_alert(db=db, alert_id=alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail="Alert record not found.")
+    api_cache.invalidate("current_aq:")
     return AlertItem.model_validate(alert)
 
 
@@ -482,7 +532,9 @@ def delete_alert_rule_endpoint(rule_id: int, db: Session = Depends(get_db)):
 @router.post("/alerts/evaluate", tags=["Alerts"])
 def evaluate_alert_rules_endpoint(db: Session = Depends(get_db)):
     """Evaluate all active alert rules against latest station readings."""
-    return evaluate_alert_rules(db)
+    res = evaluate_alert_rules(db)
+    api_cache.invalidate("current_aq:")
+    return res
 
 # 11. Interactive Map Stations Endpoint
 @router.get("/map/stations", response_model=MapStationListResponse, tags=["Map Visualization"])
@@ -943,11 +995,14 @@ def get_travel_route_analysis(
     """
     from_city = origin or origin_city or "Bengaluru"
     to_city = destination or destination_city or "Delhi"
-    return analyze_travel_route(
-        db=db,
-        origin_city_name=from_city,
-        destination_city_name=to_city
-    )
+    try:
+        return analyze_travel_route(
+            db=db,
+            origin_city_name=from_city,
+            destination_city_name=to_city
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # 24. Prediction History
@@ -1039,52 +1094,176 @@ def get_pollution_hotspots(
     return result
 
 
-# 26. Seasonal Pollution Comparison
+# 26. Seasonal Pollution Comparison (SQL-level aggregation)
 @router.get("/analytics/seasonal", tags=["Analytics"])
 def get_seasonal_comparison(
     city_name: Optional[str] = Query(None, description="Optional city filter"),
     db: Session = Depends(get_db),
 ):
     """Compare air quality across Indian meteorological seasons (Winter, Summer, Monsoon, Post-Monsoon)."""
-    query = db.query(AirQualityObservation).join(Station)
+    cache_key = f"seasonal:{city_name or 'all'}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    month_expr = extract("month", AirQualityObservation.timestamp).label("m")
+    query = db.query(
+        month_expr,
+        func.count(AirQualityObservation.id),
+        func.avg(AirQualityObservation.aqi),
+        func.max(AirQualityObservation.aqi),
+        func.avg(AirQualityObservation.pm25),
+        func.avg(AirQualityObservation.pm10),
+    ).join(Station)
     if city_name:
         query = query.join(City).filter(City.name.ilike(f"%{city_name}%"))
-    rows = query.all()
+    month_rows = query.group_by(month_expr).all()
 
-    seasons = {
-        "Winter (Dec-Feb)": {"months": {12, 1, 2}, "aqi": [], "pm25": [], "pm10": []},
-        "Summer (Mar-May)": {"months": {3, 4, 5}, "aqi": [], "pm25": [], "pm10": []},
-        "Monsoon (Jun-Sep)": {"months": {6, 7, 8, 9}, "aqi": [], "pm25": [], "pm10": []},
-        "Post-Monsoon (Oct-Nov)": {"months": {10, 11}, "aqi": [], "pm25": [], "pm10": []},
-    }
-
-    for r in rows:
-        m = r.timestamp.month
-        for bucket in seasons.values():
-            if m in bucket["months"]:
-                bucket["aqi"].append(r.aqi)
-                if r.pm25 is not None:
-                    bucket["pm25"].append(r.pm25)
-                if r.pm10 is not None:
-                    bucket["pm10"].append(r.pm10)
-                break
+    seasons = [
+        ("Winter (Dec-Feb)", {12, 1, 2}),
+        ("Summer (Mar-May)", {3, 4, 5}),
+        ("Monsoon (Jun-Sep)", {6, 7, 8, 9}),
+        ("Post-Monsoon (Oct-Nov)", {10, 11}),
+    ]
+    by_month = {int(r[0]): r for r in month_rows if r[0] is not None}
 
     comparison = []
-    for name, bucket in seasons.items():
-        cnt = len(bucket["aqi"])
+    for name, months in seasons:
+        total_cnt = 0
+        aqi_weighted = 0.0
+        max_aqi = None
+        pm25_weighted = 0.0
+        pm25_cnt = 0
+        pm10_weighted = 0.0
+        pm10_cnt = 0
+        for m in months:
+            row = by_month.get(m)
+            if not row:
+                continue
+            cnt = int(row[1] or 0)
+            total_cnt += cnt
+            if row[2] is not None:
+                aqi_weighted += float(row[2]) * cnt
+            if row[3] is not None:
+                max_aqi = float(row[3]) if max_aqi is None else max(max_aqi, float(row[3]))
+            if row[4] is not None:
+                pm25_weighted += float(row[4]) * cnt
+                pm25_cnt += cnt
+            if row[5] is not None:
+                pm10_weighted += float(row[5]) * cnt
+                pm10_cnt += cnt
+
         comparison.append({
             "season": name,
-            "observations": cnt,
-            "avg_aqi": round(sum(bucket["aqi"]) / cnt, 1) if cnt else None,
-            "max_aqi": round(max(bucket["aqi"]), 1) if cnt else None,
-            "avg_pm25": round(sum(bucket["pm25"]) / len(bucket["pm25"]), 1) if bucket["pm25"] else None,
-            "avg_pm10": round(sum(bucket["pm10"]) / len(bucket["pm10"]), 1) if bucket["pm10"] else None,
+            "observations": total_cnt,
+            "avg_aqi": round(aqi_weighted / total_cnt, 1) if total_cnt else None,
+            "max_aqi": round(max_aqi, 1) if max_aqi is not None else None,
+            "avg_pm25": round(pm25_weighted / pm25_cnt, 1) if pm25_cnt else None,
+            "avg_pm10": round(pm10_weighted / pm10_cnt, 1) if pm10_cnt else None,
         })
 
-    return {
+    result = {
         "city": city_name or "All India",
         "seasons": comparison,
     }
+    api_cache.set(cache_key, result, ttl=60.0)
+    return result
+
+
+@router.get("/predictions/backtest", tags=["Forecasting"])
+def backtest_station_predictions_endpoint(
+    station_id: int = Query(..., description="Monitoring Station ID"),
+    hours: int = Query(72, ge=12, le=168),
+    db: Session = Depends(get_db),
+):
+    """Evaluate the active ML model on recent historical observations for a station (Actual vs Predicted)."""
+    try:
+        return backtest_station_predictions(db=db, station_id=station_id, hours=hours)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@router.get("/predictions/explain", tags=["Forecasting"])
+def explain_station_prediction_endpoint(
+    station_id: int = Query(..., description="Monitoring Station ID"),
+    db: Session = Depends(get_db),
+):
+    """Return local Explainable AI drivers for the station's next-step AQI forecast."""
+    try:
+        fc = generate_forecast(station_id=station_id, horizon_hours=1, db=db)
+        return {
+            "station_id": fc["station_id"],
+            "station_name": fc["station_name"],
+            "city_name": fc["city_name"],
+            "model_version": fc["model_version"],
+            "current_aqi": fc["current_aqi"],
+            "next_hour_predicted_aqi": fc["forecasts"][0]["predicted_aqi"] if fc["forecasts"] else None,
+            "drivers": fc.get("explainability", []),
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@router.get("/analytics/anomalies", tags=["Analytics"])
+def get_pollution_anomalies(
+    city_name: Optional[str] = Query(None, description="Optional city filter"),
+    station_id: Optional[int] = Query(None, description="Optional station filter"),
+    start_date: Optional[datetime] = Query(None),
+    end_date: Optional[datetime] = Query(None),
+    z_threshold: float = Query(2.5, ge=1.5, le=5.0),
+    limit: int = Query(40, ge=5, le=100),
+    db: Session = Depends(get_db),
+):
+    """Detect abnormal pollution spikes and multi-pollutant anomalies using Z-score and Isolation Forest."""
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=400, detail="start_date must be earlier than or equal to end_date.")
+    cache_key = f"anomalies:{city_name or 'all'}:{station_id or 'all'}:{start_date}:{end_date}:{z_threshold}:{limit}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    res = detect_pollution_anomalies(
+        db=db,
+        city_name=city_name,
+        station_id=station_id,
+        start_date=start_date,
+        end_date=end_date,
+        z_threshold=z_threshold,
+        limit=limit,
+    )
+    api_cache.set(cache_key, res, ttl=30.0)
+    return res
+
+
+@router.get("/analytics/zone-insights", tags=["Analytics"])
+def get_zone_insights_endpoint(
+    city_name: Optional[str] = Query(None, description="Optional city filter"),
+    db: Session = Depends(get_db),
+):
+    """Compare Industrial, Traffic & Commercial, and Green & Residential station clusters from DB telemetry."""
+    cache_key = f"zone_insights:{city_name or 'all'}"
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    res = get_zone_pollution_insights(db=db, city_name=city_name)
+    api_cache.set(cache_key, res, ttl=30.0)
+    return res
+
+
+@router.get("/air-quality/live-city", tags=["Live Location & Global GIS"])
+async def get_live_city_atmospheric(
+    city_name: str = Query(..., description="Monitored Indian city name"),
+    db: Session = Depends(get_db),
+):
+    """Fetch on-demand Open-Meteo live modeled air quality & weather for a monitored city."""
+    city = db.query(City).filter(City.name.ilike(f"%{city_name}%")).first()
+    if not city:
+        raise HTTPException(status_code=404, detail=f"City '{city_name}' not found.")
+    from app.services.live_atmospheric_service import fetch_live_atmospheric_data
+    return await fetch_live_atmospheric_data(lat=city.latitude, lng=city.longitude, city_name=city.name)
 
 
 @router.get("/predictions/audit", tags=["Forecasting"])

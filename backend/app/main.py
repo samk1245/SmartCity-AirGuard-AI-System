@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+import uuid
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -102,11 +103,22 @@ async def rate_limit_and_timing_middleware(request: Request, call_next):
                 headers={"Retry-After": str(retry_after)},
             )
 
+    request_id = uuid.uuid4().hex[:8]
     start = time.perf_counter()
     response = await call_next(request)
     elapsed_ms = (time.perf_counter() - start) * 1000.0
     response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+    response.headers["X-Request-ID"] = request_id
     rate_limiter.record_response(response.status_code)
+    if path.startswith("/api") and path != "/api/health":
+        logger.info(
+            "api_request id=%s method=%s path=%s status=%d duration_ms=%.2f",
+            request_id,
+            request.method,
+            path,
+            response.status_code,
+            elapsed_ms,
+        )
     return response
 
 
