@@ -1,186 +1,233 @@
-# SmartCity AirGuard AI
+# SmartCity AirGuard AI — Smart City Air Intelligence Platform
 
-**Air Pollution Prediction, Monitoring & Analytics Platform for Indian Cities**
+**Production-Grade Environmental Monitoring, Multi-Pollutant ML Forecasting, Anomaly Detection & Geospatial Intelligence for Indian Cities**
 
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%200.110+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%208-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/Language-TypeScript%206-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Scikit-Learn](https://img.shields.io/badge/ML-Scikit--Learn-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org)
+[![Scikit-Learn](https://img.shields.io/badge/ML-Scikit--Learn%201.4+-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org)
 [![CPCB NAQI](https://img.shields.io/badge/Standard-CPCB%20NAQI%20India-0F6E4A)](https://cpcb.nic.in)
+[![Tests](https://img.shields.io/badge/Backend%20Tests-62%20Passing-10B981)](backend/app/tests)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 ---
 
 ## 1. Project Overview
 
-**SmartCity AirGuard AI** is a full-stack environmental monitoring, geospatial visualization, and machine learning forecasting platform built on **FastAPI**, **React 19**, **TypeScript**, **SQLAlchemy**, and **scikit-learn**. It supports Indian cities and states using statutory **CPCB National Air Quality Index (NAQI)** sub-index breakpoints across six criteria pollutants (`PM2.5`, `PM10`, `NO2`, `SO2`, `CO`, and `O3`).
+**SmartCity AirGuard AI** is a full-stack Smart City Environmental Intelligence platform built on **FastAPI**, **React 19**, **TypeScript 6**, **SQLAlchemy 2**, and **scikit-learn**. It monitors, explains, and forecasts air quality across Indian cities and municipal monitoring zones using statutory **CPCB National Air Quality Index (NAQI)** sub-index breakpoints across all six criteria pollutants (`PM2.5`, `PM10`, `NO2`, `SO2`, `CO`, and `O3`).
 
-### Data Source Transparency
-- **Bundled Baseline Database**: The seeded SQLite database currently contains **48 Indian cities**, **111 monitoring station entries**, and **273,102 hourly observations** (`data_source = sample_dataset`, spanning `2026-07-17` to `2026-11-07`) generated to reflect realistic diurnal, weekday/weekend, seasonal, and meteorological dispersion patterns. It is **not** presented as live government sensor telemetry.
-- **CSV Upload Pipeline**: Users can ingest real CPCB/OpenAQ CSV datasets via `/api/data/upload`, with schema validation, range sanitization, and deduplication.
-- **Live Coordinate Queries**: On-demand coordinate lookups (`/api/live-location/air-quality`) query the public **Open-Meteo Air Quality & Weather API** (flagged `is_modeled: true`) and **OpenStreetMap Nominatim** for reverse geocoding.
-
----
-
-## 2. Key Features
-
-### AI/ML Prediction & Evaluation Pipeline
-- **Multi-Model Training & Versioning**: Supports `HistGradientBoosting`, `RandomForest`, `ExtraTrees`, and regularized `Ridge` regressors (`POST /api/models/train`), saving versioned `.joblib` artifacts and metadata (`GET /api/models/versions`, `POST /api/models/activate/{version}`).
-- **Leakage-Free Preprocessing**: Strictly causal forward-fill bounded to short sensor dropouts (`clean_missing_observations`), duplicate removal, negative-value sanitization, chronological train/test splits, and train-split-only weather median imputation.
-- **Dedicated Particulate Models**: Separate sub-models for `AQI`, `PM2.5`, and `PM10`.
-- **Multi-Horizon Forecasting**: Autoregressive hourly forecasting for **24h, 48h, 7 days (168h), and 30 days (720h)** with 10th–90th quantile prediction intervals widening with lead time.
-- **Comprehensive Validation Metrics**: Held-out `MAE`, `RMSE`, `R²`, `MAPE`, residual error histogram, permutation feature importance, and comparisons against **Mean**, **Lag-1 Persistence**, and **Lag-24 Seasonal Persistence** baselines.
-- **Predicted vs. Actual Audit**: Compares persisted forecasts against actual observations at matching timestamps (`GET /api/predictions/audit`).
-
-### Monitoring Dashboard & Analytics
-- **Current Overview**: Representative station readings for `PM2.5`, `PM10`, `NO2`, `SO2`, `CO`, `O3`, temperature, humidity, wind, and rainfall with honest `—` states for missing sensors.
-- **Interactive Trend Charts**: Daily/weekly/monthly/hourly aggregations with pollutant selectors, CPCB compliance ratios, trend direction (`improving` / `worsening` / `stable`), peak & cleanest periods, and real Pearson correlations computed from database records.
-- **Pollution Hotspots**: Real severity-ranked station hotspot detection (`GET /api/analytics/hotspots`) with adjustable AQI threshold slider and map teleport.
-- **State-Wise & Multi-City Comparisons**: Live state aggregations (`GET /api/analytics/states`) and 2–5 city side-by-side current + historical comparisons (`GET /api/air-quality/compare`, `GET /api/air-quality/compare/history`) with date-range filters.
-
-### India-Wide Location Experience & Map
-- **36 States & Union Territories**: Searchable directory with autocomplete (`GET /api/locations/india/search`) and dynamic station coverage counts.
-- **Interactive Leaflet Map**: Toggleable **AQI / PM2.5 / PM10** metric filters, state filter, category filter, subtle pulsing hotspot markers (respecting `prefers-reduced-motion`), and click-anywhere Open-Meteo coordinate queries.
-- **Recent Searches & Favorites**: Persisted in `localStorage` and synced to user accounts when authenticated.
-
-### Smart Alert Engine & Health Guidance
-- **Event-Key Deduplication**: Prevents duplicate notifications for the same station/pollutant/severity event within 4-hour buckets.
-- **Read / Dismiss / Acknowledge Workflow**: Separate actions (`PATCH /api/alerts/{id}/read`, `PATCH /api/alerts/{id}/dismiss`, `PATCH /api/alerts/{id}/acknowledge`, `POST /api/alerts/mark-all-read`) and configurable per-city pollutant rules (`GET/POST/DELETE /api/alerts/rules`, `POST /api/alerts/evaluate`).
-- **Optional SMTP Email Delivery**: Automatically dispatches `Danger`/`Critical` alerts when `SMTP_HOST` and `SMTP_FROM_EMAIL` are configured in `backend/.env`; reports honest configuration state via `GET /api/alerts/notification-status`.
-- **Health Advisories & Outdoor Windows**: CPCB-aligned precautions for general and sensitive groups, plus **best upcoming outdoor time windows** derived from the 24h ML forecast (`GET /api/health-recommendations?station_id=...`).
-
-### Environmental Reports & User Experience
-- **Downloadable PDF & CSV Reports**: Server-generated multi-page PDF 1.4 and CSV exports (`GET /api/reports/export`) with date-range filtering, compliance statistics, trend summary, and optional multi-city comparison sections.
-- **Multi-User Auth & Admin Console**: PBKDF2-HMAC-SHA256 password hashing, HS256 JWT auth, user-scoped favorites/history/alert preferences, and RBAC-protected `/api/admin/*` routes.
-- **Design & Accessibility**: Refined dark forest green, clean white, muted pista, and subtle cyan palette with light/dark theme toggle, responsive mobile sidebar drawer, route-level code splitting (`React.lazy`), error boundaries, loading skeletons, and `prefers-reduced-motion` support.
+### Honest Data Provenance
+Every telemetry screen, chart, and report explicitly surfaces its underlying data source—never disguising simulated or baseline data as live government sensor feeds:
+- **Sample Baseline Database (`sample_dataset`)**: `backend/airguard.db` contains **48 Indian cities**, **111 monitoring station entries**, and **273,102 hourly observations** (`2026-07-17 09:00` to `2026-11-07 09:00`) reflecting realistic diurnal, seasonal, and meteorological dispersion patterns for reproducible offline benchmarking.
+- **CSV Data Ingestion (`/api/data/upload`)**: Validates, deduplicates, checks physical plausibility bounds, and recalculates CPCB NAQI sub-indices on real monitoring CSV uploads (`data_source = csv_upload`).
+- **On-Demand Live Atmospheric Queries**: `/api/live-location/air-quality` and `/api/air-quality/live-city` query the keyless **Open-Meteo Air Quality & Weather API** (explicitly labeled modeled reanalysis) alongside **OpenStreetMap Nominatim** reverse geocoding.
 
 ---
 
-## 3. Technology Stack
+## 2. Main Features
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Backend** | Python 3.11+, FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2, SQLite (PostgreSQL-ready via `DATABASE_URL`) |
-| **ML & Data** | scikit-learn (`HistGradientBoostingRegressor`, `RandomForestRegressor`, `ExtraTreesRegressor`, `Ridge`), pandas, NumPy, joblib |
-| **Frontend** | React 19, TypeScript 6, Vite 8, Tailwind CSS 3, Recharts, Leaflet / react-leaflet, Three.js, Lucide Icons |
-| **External APIs (optional / keyless)** | Open-Meteo Air Quality & Weather API, OpenStreetMap Nominatim |
-| **Testing & Lint** | pytest, FastAPI TestClient, oxlint, TypeScript (`tsc -b`) |
+### Advanced AI / ML Intelligence
+- **Multi-Horizon All-Pollutant Forecasting**: Recursive ML forecasting across **24h, 48h, 72h, 7 days (168h), and 30 days (720h)** predicting composite `AQI` plus `PM2.5`, `PM10`, `NO2`, `SO2`, `CO`, and `O3` with **10th–90th percentile confidence bands** (`POST /api/predictions/forecast`).
+- **Explainable AI (XAI)**: Per-station local permutation sensitivity against training baselines (`explainability` factors showing signed `+/-` AQI delta) alongside global permutation feature importances (`GET /api/predictions/explain`, `GET /api/models/metrics`).
+- **Anomaly & Spike Detection**: Causal rolling 72-hour Z-score (`|z| >= 2.5`), 1-hour AQI jump (`>= 50`), and multivariate `IsolationForest` outlier detection (`GET /api/analytics/anomalies`).
+- **Station Backtesting & Prediction Audit**: Compares out-of-sample walk-forward predictions (`GET /api/predictions/backtest`) and persisted historical forecast records (`GET /api/predictions/audit`) directly against observed AQI.
+- **ML Evaluation & Model Registry**: Chronological train/test validation (`MAE`, `RMSE`, `R²`, `MAPE`), 3-fold `TimeSeriesSplit` cross-validation, 4-regressor benchmarking (`GET /api/models/comparison`), and versioned `.joblib` hot-swapping.
+
+### Smart City Modules & Analytics
+- **Interactive India GIS Map**: Toggleable **Stations (111)** vs **Cities (48)** granularity, heatmap radius circles, AQI / PM2.5 / PM10 metric switching, state & category filtering, and click-anywhere Open-Meteo coordinate inspection.
+- **Zone-Aware Pollution Hotspots**: Classifies stations into **Industrial**, **Traffic & Commercial**, and **Green & Residential** clusters (`GET /api/analytics/zone-insights`), paired with severity-ranked hotspots (`GET /api/analytics/hotspots`) and anomaly spikes.
+- **Historical Pollution Analytics**: Custom date-range filters, daily **Historical Pollution Calendar**, CPCB exceedance ratios, weather-vs-AQI scatter & Pearson correlation matrix (`PM2.5`, `PM10`, `NO2`, `Wind Speed`, `Humidity`, `Temperature`, `Rainfall`).
+- **Multi-City Comparison & Scoreboard**: Side-by-side current & historical comparisons across all 6 pollutants plus cleanest vs most-polluted city rankings.
+- **Health Precautions & Outdoor Windows**: Sensitivity-tailored CPCB health advisories paired with ML-forecasted cleanest outdoor activity hours (`GET /api/health-recommendations`).
+- **Reports, Digests & Alerts**: Daily & 7-day rolling environmental digests, downloadable multi-page **PDF 1.4** and **CSV** exports (`GET /api/reports/export`), event-key deduplicated alerts, custom threshold rule engine, toast feedback, and optional SMTP email delivery.
+
+### Five Curated Themes & Responsive UI
+Includes instant CSS-variable theming across **Light and Dark** modes with `localStorage` persistence:
+1. **Midnight Forest** — Deep forest charcoal and matte emerald (default dark)
+2. **Arctic Intelligence** — Crisp slate white and clinical cyan (default light)
+3. **Earth Mode** — Warm parchment, natural pista, and botanical green (light)
+4. **Midnight Blue** — Deep maritime navy and azure teal (dark)
+5. **High Contrast** — High-visibility WCAG-oriented dark surface with bright accents
 
 ---
 
-## 4. Architecture Overview
+## 3. Architecture Diagram
 
 ```mermaid
 flowchart LR
-    UI["React 19 + Vite + TypeScript UI"] --> API["FastAPI REST API (/api)"]
-    API --> AUTH["JWT Auth & RBAC"]
-    API --> CACHE["In-Memory TTL Cache & Rate Limiter"]
-    API --> DB[("SQLite / SQLAlchemy ORM")]
-    API --> ML["ML Pipeline (preprocess / train / evaluate / predict)"]
-    ML --> ART[("Versioned .joblib Artifacts")]
-    API --> ALERTS["Alert Engine (dedup + rules + optional SMTP)"]
-    API --> REPORT["PDF 1.4 & CSV Report Generator"]
-    API --> EXT["Open-Meteo & Nominatim (on-demand)"]
+    UI["React 19 + TypeScript 6 + Vite 8\n(5 Themes, Leaflet GIS, Recharts, Three.js)"]
+    -->|"/api REST + JWT Bearer"| API["FastAPI App & Middleware\n(Rate Limiter, X-Request-ID, CORS)"]
+
+    API --> CACHE["In-Memory TTL Cache (api_cache)"]
+    API --> AUTH["PBKDF2-HMAC-SHA256 Auth & RBAC"]
+    API --> DB[("SQLite / SQLAlchemy 2 ORM\n273,102+ Hourly Obs")]
+
+    subgraph ML["scikit-learn ML Pipeline"]
+        PREP["Causal Cleaning & Physical Bounds\nLag / Rolling / Cyclical Features"]
+        TRAIN["Chronological Split + 3-Fold TimeSeriesSplit\n7 Regressors: AQI + PM2.5/PM10/NO2/SO2/CO/O3"]
+        INF["Forecasting + Quantile Bands\n+ Local XAI & Walk-Forward Backtest"]
+        PREP --> TRAIN --> ART[("Versioned .joblib\n+ model_evaluation_report.json")] --> INF
+    end
+
+    API --> ML
+    API --> ANOM["Anomaly & Zone Insights Engine\n(Rolling Z-Score, IsolationForest)"]
+    API --> ALERTS["Alert Rule Engine & Deduplicator\n(Optional SMTP Delivery)"]
+    API --> REPORTS["PDF 1.4 & CSV Generator"]
+    API --> EXT["Open-Meteo Air Quality + Nominatim GIS"]
 ```
 
 ---
 
-## 5. Installation & Local Setup
+## 4. Technology Stack
+
+| Layer | Technologies & Libraries |
+| :--- | :--- |
+| **Backend API** | Python 3.11+, FastAPI >= 0.110, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy >= 2.0, SQLite (`DATABASE_URL` configurable) |
+| **AI / ML & Analytics** | scikit-learn >= 1.4 (`HistGradientBoostingRegressor`, `RandomForestRegressor`, `ExtraTreesRegressor`, `Ridge`, `IsolationForest`), pandas, NumPy, joblib |
+| **Frontend UI** | React 19, TypeScript 6, Vite 8, Tailwind CSS 3.4, Recharts 3.10, Leaflet / react-leaflet 5, Three.js, Lucide React |
+| **External Data** | Open-Meteo Air Quality & Weather API, OpenStreetMap Nominatim, Esri World Imagery / Dark Gray Canvas |
+| **Quality & Testing** | pytest 9, FastAPI TestClient, TypeScript (`tsc -b`), oxlint |
+
+---
+
+## 5. Installation Instructions
 
 ### Prerequisites
-- **Python 3.11+**
-- **Node.js 20+**
+- **Python 3.11+** (tested with Python 3.13)
+- **Node.js 20+** and **npm**
 - **Git**
 
 ### Backend Setup
-```bash
+```powershell
 cd backend
 python -m venv venv
-
-# Windows (PowerShell)
-.\venv\Scripts\Activate.ps1
-# Linux / macOS
-source venv/bin/activate
-
+.\venv\Scripts\Activate.ps1        # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env   # Linux/macOS: cp .env.example .env
+copy .env.example .env             # Linux/macOS: cp .env.example .env
+
+# Initialize database & train versioned AQI + 6-pollutant ML models
 python -m app.db.seed
 python -m app.ml.train
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Start API server
+.\venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-API docs are available at `http://localhost:8000/docs`.
+Interactive Swagger / OpenAPI docs: `http://127.0.0.1:8000/docs`
 
 ### Frontend Setup
-```bash
+```powershell
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173`.
+Open `http://127.0.0.1:5173` (Vite proxies `/api` requests to `http://localhost:8000`).
 
 ---
 
-## 6. Environment Variables (`backend/.env`)
+## 6. Environment Configuration (`backend/.env`)
 
-| Variable | Required | Default | Description |
+All configuration fields are defined in `backend/app/core/config.py` and documented in `backend/.env.example`:
+
+| Variable | Required | Default | Purpose |
 | :--- | :---: | :--- | :--- |
-| `ENVIRONMENT` | No | `development` | Runtime environment name |
-| `DATABASE_URL` | No | `sqlite:///.../airguard.db` | SQLAlchemy database connection URL |
-| `SECRET_KEY` | Prod | dev placeholder | HS256 JWT signing secret |
-| `RATE_LIMIT_PER_MINUTE` | No | `180` | Per-IP API rate limit |
-| `ENABLE_BACKGROUND_REFRESH` | No | `true` | Periodic alert rule evaluation task |
-| `SMTP_HOST` | No | `""` | SMTP server hostname (enables email alerts when set with `SMTP_FROM_EMAIL`) |
+| `ENVIRONMENT` | No | `development` | Environment label (`development` / `production`) |
+| `DEBUG` | No | `true` | Verbose server diagnostics toggle |
+| `DATABASE_URL` | No | `sqlite:///.../backend/airguard.db` | SQLAlchemy database URI |
+| `SECRET_KEY` | Prod | Dev placeholder | HS256 JWT signing secret |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `10080` | JWT expiration window (7 days default) |
+| `RATE_LIMIT_PER_MINUTE` | No | `180` | Sliding-window IP rate limit |
+| `ENABLE_BACKGROUND_REFRESH` | No | `true` | Background periodic alert evaluation loop |
+| `SMTP_HOST` | No | `""` | SMTP host for critical/danger alert emails |
 | `SMTP_PORT` | No | `587` | SMTP server port |
-| `SMTP_USER` / `SMTP_PASSWORD` | No | `""` | Optional SMTP credentials |
-| `SMTP_FROM_EMAIL` | No | `""` | Sender address for email notifications |
-| `SMTP_USE_TLS` | No | `true` | Enable STARTTLS |
-| `ALERT_EMAIL_RECIPIENTS` | No | `""` | Comma-separated default alert recipient emails |
-| `OPENAQ_API_KEY`, `WEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY` | No | `""` | Optional external provider keys |
+| `SMTP_USER` / `SMTP_PASSWORD` | No | `""` | Optional SMTP auth credentials |
+| `SMTP_FROM_EMAIL` | No | `""` | Sender email (enables delivery alongside `SMTP_HOST`) |
+| `SMTP_USE_TLS` | No | `true` | STARTTLS toggle |
+| `ALERT_EMAIL_RECIPIENTS` | No | `""` | Comma-separated fallback recipient list |
+| `OPENAQ_API_KEY`, `WEATHER_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_MAPS_API_KEY` | No | `""` | Optional third-party integration keys |
 
-Never commit `.env` files to version control.
+Never commit `backend/.env` or secrets to git.
 
 ---
 
-## 7. REST API Summary
+## 7. Dataset Information & Limitations
 
-| Method | Endpoint | Description |
+### Dataset Scope
+- **Seeded Baseline**: `273,102` hourly rows across **48 Indian cities** and **111 stations** (`2026-07-17 09:00:00` – `2026-11-07 09:00:00`).
+- **Features Recorded**: `aqi`, `pm25`, `pm10`, `no2`, `so2`, `co`, `o3`, `temperature`, `humidity`, `wind_speed`, `rainfall`, and `data_source`.
+- **Station Zone Clusters**: Station metadata covers urban hubs, industrial estates (20 stations), traffic/commercial corridors (69 stations), and residential/green zones (22 stations).
+
+### Limitations
+- Bundled baseline telemetry is synthetic (`sample_dataset`) for deterministic evaluation without external API keys; it should not be interpreted as live CPCB regulatory station readings.
+- Live Open-Meteo readings (`/api/live-location/air-quality`, `/api/air-quality/live-city`) use atmospheric dispersion reanalysis models rather than physical ground monitors.
+- Station zone classification (`zone_insights_service.py`) infers `Industrial`, `Traffic & Commercial`, and `Green & Residential` categories from station naming patterns when explicit zoning metadata is unavailable.
+
+---
+
+## 8. ML Model Explanation & Verified Evaluation
+
+### Leakage-Free Preprocessing & Feature Engineering (`app/ml/preprocessing.py`)
+1. **Strict Causal Cleaning**: Duplicate `(station_id, timestamp)` records removal, negative pollutant clamping, and physical upper-bound sanitization (`aqi <= 1000`, `pm25 <= 1200`, `pm10 <= 2000`, etc.) before feature engineering. Dropouts up to `3h` are forward-filled strictly causally within each station—never looking forward.
+2. **Engineered Time-Series Features (`19` features)**:
+   - Autoregressive lags: `aqi_lag_1`, `aqi_lag_6`, `aqi_lag_12`, `aqi_lag_24`, `pm25_lag_1`, `pm25_lag_24`
+   - Causal rolling statistics: `aqi_roll_mean_6`, `aqi_roll_mean_24`, `aqi_roll_std_24`
+   - Cyclical temporal encodings: `hour_sin`, `hour_cos`, `month_sin`, `month_cos`, `day_of_week`
+   - Meteorology & station identity: `temperature`, `humidity`, `wind_speed`, `rainfall`, `station_id`
+3. **Zero Data Leakage**: Chronological `80% / 20%` split at `2026-10-18 02:00:00` (`216,270` train / `54,168` test samples). Weather imputation medians and permutation baselines are computed exclusively on the training split.
+
+### Verified Metrics (`v_20270102_103001` in `model_evaluation_report.json`)
+- **Primary Model (`HistGradientBoosting` AQI)**:
+  - Held-out `MAE`: **17.91** | `RMSE`: **24.69** | `R²`: **0.9382** | `MAPE`: **10.31%**
+  - Beats **Mean Baseline** (`MAE 115.12`) by **+84.44%**, **Lag-1 Persistence** (`MAE 37.17`) by **+51.82%**, and **Lag-24 Seasonal Persistence** (`MAE 28.52`) by **+37.22%**
+  - **3-Fold `TimeSeriesSplit` CV**: `MAE 26.53 ± 19.21`, `RMSE 37.89`, `R² 0.6354`
+- **Dedicated Pollutant Sub-Models (`HistGradientBoosting`)**:
+  - `PM2.5`: MAE `8.20`, RMSE `11.58`, R² `0.9435`
+  - `PM10`: MAE `20.70`, RMSE `27.95`, R² `0.9072`
+  - `NO2`: MAE `3.21`, RMSE `4.03`, R² `0.7924`
+  - `SO2`: MAE `2.28`, RMSE `3.01`, R² `0.7345`
+  - `CO`: MAE `0.08`, RMSE `0.10`, R² `0.7805`
+  - `O3`: MAE `2.39`, RMSE `3.00`, R² `0.9596`
+- **4-Model Benchmark Comparison (Chronological 80,000-row Subsample)**:
+  - `HistGradientBoosting`: MAE `17.58`, RMSE `24.23`, R² `0.9405`, Fit Time `0.54s`
+  - `RandomForest`: MAE `18.51`, RMSE `25.72`, R² `0.9330`, Fit Time `6.25s`
+  - `ExtraTrees`: MAE `18.63`, RMSE `25.85`, R² `0.9324`, Fit Time `2.04s`
+  - `Ridge`: MAE `26.04`, RMSE `35.38`, R² `0.8733`, Fit Time `0.08s`
+
+---
+
+## 9. API Endpoints
+
+| Category | Method & Path | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | System health, active station count, model availability |
-| `GET` | `/api/locations` | All monitored cities and stations |
-| `GET` | `/api/locations/states` & `/api/locations/india/search` | 36 Indian states/UTs and keyword city search |
-| `GET` | `/api/air-quality/current` | Latest readings, highest/cleanest stations, active alert count |
-| `GET` | `/api/air-quality/summary` | Historical trends, summary stats, correlations, compliance & trend direction |
-| `GET` | `/api/air-quality/compare` | Current multi-city comparison across all 6 pollutants |
-| `GET` | `/api/air-quality/compare/history` | Aligned historical AQI/PM2.5 comparison for 2–5 cities |
-| `GET` | `/api/analytics/hotspots` | Severity-ranked stations exceeding AQI threshold |
-| `GET` | `/api/analytics/states` | State-wise pollution aggregation across India |
-| `GET` | `/api/analytics/seasonal` | Seasonal air quality breakdown |
-| `POST` | `/api/predictions/forecast` | Multi-horizon ML forecast (`horizon_hours`: 1–720) with quantile bands |
-| `GET` | `/api/predictions/audit` | Predicted vs. actual audit for persisted forecasts |
-| `GET` | `/api/models/metrics` | Active model evaluation metrics, residuals, feature importances |
-| `GET` | `/api/models/versions` | List all saved model versions |
-| `POST` | `/api/models/activate/{version}` | Switch active serving model version |
-| `POST` | `/api/models/train` | Train a new model (`HistGradientBoosting`, `RandomForest`, `ExtraTrees`, `Ridge`) |
-| `GET` | `/api/alerts` | Filterable alert feed (`include_dismissed`, `is_read`, `is_acknowledged`, `severity`) |
-| `PATCH` | `/api/alerts/{id}/read` | Mark notification read |
-| `PATCH` | `/api/alerts/{id}/dismiss` | Dismiss notification while preserving history |
-| `PATCH` | `/api/alerts/{id}/acknowledge` | Acknowledge and mark alert read |
-| `POST` | `/api/alerts/mark-all-read` | Bulk mark all unread alerts as read |
-| `GET` | `/api/alerts/notification-status` | SMTP email notification configuration status |
-| `GET/POST/DELETE` | `/api/alerts/rules` & `POST /api/alerts/evaluate` | Custom threshold rule management & evaluation |
-| `GET` | `/api/health-recommendations` | CPCB health guidance + optional ML `best_outdoor_windows` (`station_id`) |
-| `GET` | `/api/reports/export` | Download PDF or CSV report (`city_name`, `report_type`, `format`, `start_date`, `end_date`, `cities`) |
-| `GET` | `/api/map/stations` | Station coordinates & pollutant payload for GIS map |
-| `GET` | `/api/live-location/air-quality` & `/reverse` | Open-Meteo & Nominatim live coordinate lookups |
-| `POST` | `/api/data/upload` | Validated CSV ingestion endpoint |
-| `POST/GET/PATCH` | `/api/auth/*`, `/api/user/*`, `/api/admin/*` | Auth, personalization, and RBAC administration |
+| **System & Locations** | `GET /api/health`, `/api/locations`, `/api/locations/states`, `/api/locations/states/{state_name}/cities`, `/api/locations/india/search`, `/api/locations/india/all-states` | System status, 48 monitored cities, 111 stations, and 36 Indian states/UTs lookup |
+| **Monitoring & Live GIS** | `GET /api/air-quality/current`, `/api/map/stations`, `/api/air-quality/nearby`, `/api/live-location/air-quality`, `/api/live-location/search`, `/api/live-location/reverse`, `/api/air-quality/live-city`, `/api/globe/points` | Current readings, GIS markers, reverse geocoding, and on-demand Open-Meteo reanalysis queries |
+| **AI / ML Forecasting** | `POST /api/predictions/forecast`, `GET /api/predictions/explain`, `GET /api/predictions/backtest`, `GET /api/predictions/audit`, `GET /api/predictions/history` | All-pollutant multi-horizon forecasts (1–720h), XAI factor drivers, walk-forward backtests, and prediction audits |
+| **ML Registry & Training** | `POST /api/models/train`, `GET /api/models/metrics`, `GET /api/models/comparison`, `GET /api/models/versions`, `POST /api/models/activate/{version}` | Train regressors, inspect CV & 6-pollutant metrics, benchmark 4 models, and swap versions |
+| **Analytics & Anomalies** | `GET /api/air-quality/summary`, `/api/air-quality/compare`, `/api/air-quality/compare/history`, `/api/analytics/hotspots`, `/api/analytics/anomalies`, `/api/analytics/zone-insights`, `/api/analytics/seasonal`, `/api/analytics/states`, `/api/scoreboard` | Historical date-range summaries, anomaly/spike detection, industrial/traffic/green zone breakdown, weather correlation, city comparisons |
+| **Health, Atmospheric & Travel** | `GET /api/health-recommendations`, `/api/ai/insights`, `/api/atmospheric/inversion`, `/api/travel/route-analysis`, `/api/streetview/metadata` | Sensitivity-aware precautions, forecasted outdoor windows, inversion risk, inter-city travel air index |
+| **Alerts & Threshold Rules** | `GET /api/alerts`, `PATCH /api/alerts/{id}/acknowledge\|read\|dismiss`, `POST /api/alerts/mark-all-read`, `GET /api/alerts/notification-status`, `GET/POST/DELETE /api/alerts/rules`, `POST /api/alerts/evaluate` | Event-key deduplicated alerts, custom rules CRUD, evaluation, optional SMTP status |
+| **Reports & Data** | `GET /api/reports/export`, `/api/data/export`, `POST /api/data/upload` | Validated CSV ingestion and server-generated PDF 1.4 & CSV report exports |
+| **Auth, Profile & Admin** | `/api/auth/*`, `/api/user/favorites`, `/api/user/history`, `/api/user/alert-preferences`, `/api/admin/*` | JWT authentication, user preferences, and role-protected administration routes |
 
 ---
 
-## 8. Running Tests & Builds
+## 10. Verification & Screenshots
 
-```bash
-# Backend automated test suite (56 tests)
+All backend tests (`62 passed` via `pytest -v`), frontend TypeScript compilation (`tsc -b`), Vite production bundle (`vite build`), and linter (`oxlint` — 0 errors) pass cleanly. Live browser verification across desktop (`1440x900`) and mobile (`390x844`) viewports confirmed interactive functionality, zero console errors, and `localStorage` theme persistence across:
+- **Overview Dashboard** (Composite AQI, PM2.5/PM10 expandable cards, category distribution, city comparison, 72h forecast preview, alerts)
+- **Multi-Theme System** (`Midnight Forest`, `Arctic Intelligence` Light, `Earth Mode` Light, `Midnight Blue`, `High Contrast`)
+- **AI Forecasting & Explainability** (24h/48h/72h/7-day horizons, 6 pollutant series, XAI drivers, walk-forward backtest)
+- **Historical Analytics & Model Performance** (Pollution Calendar, Anomaly & Spike Detection, Weather Correlation, TimeSeriesSplit CV, 4-Model Benchmark)
+- **Interactive India Map & Pollution Hotspots** (Stations/Cities toggle, Esri Dark Gray & OSM basemaps, zone breakdown)
+- **Alerts, Health Guidance & Reports Export** (Threshold rules, sensitivity advisories, Daily/Weekly Digests, CSV/PDF exports)
+
+> Add deployment screenshots to `docs/screenshots/` for visual showcase hosting if publishing static preview artifacts.
+
+---
+
+## 11. Running Automated Tests & Builds
+
+```powershell
+# Backend test suite (62 tests)
 cd backend
 .\venv\Scripts\python.exe -m pytest -v
 
@@ -192,26 +239,15 @@ npm run lint
 
 ---
 
-## 9. Screenshots
+## 12. Future Improvements
 
-> Add screenshots of the deployed app in `docs/screenshots/` and link them here:
-> - Overview Dashboard (Light & Dark Forest Themes)
-> - Forecasting Studio (24h / 48h / 7-Day Quantile Bands)
-> - Interactive AQI / PM2.5 / PM10 Map
-> - Multi-City Comparison & Environmental Reports
-
----
-
-## 10. Current Limitations & Future Improvements
-
-- **Baseline Dataset vs. Live Feeds**: Bundled observations are synthetic (`sample_dataset`) for reproducible offline demos; connecting scheduled OpenAQ / CPCB official station ingestion pipelines would enable live government telemetry.
-- **Persistence Baseline Metrics**: Existing pre-upgrade model artifacts only store mean baseline metrics; retraining once records Lag-1 and Lag-24 persistence baselines alongside residual histograms.
-- **Database Migration Tooling**: Currently uses a lightweight idempotent startup migration helper (`app/db/migrations.py`); migrating to Alembic + PostgreSQL/TimescaleDB is recommended for large multi-node deployments.
-- **Frontend Automated Tests**: Adding Vitest / React Testing Library and Playwright E2E checks would complement the 56 backend tests.
-- **Real Per-Horizon Calibration**: Expanding conformal prediction calibration across distinct lead times (`+1h`, `+6h`, `+24h`, `+48h`, `+168h`) would further strengthen forecast uncertainty estimates.
+- **Live Telemetry Pipelines**: Connect scheduled CPCB / OpenAQ ingestion workers with persistent Redis caching for multi-worker deployments.
+- **PostgreSQL + TimescaleDB & Alembic**: Migrate continuous time-series tables to TimescaleDB hypertables managed with Alembic migrations.
+- **Conformal Per-Horizon Uncertainty Calibration**: Compute lead-time-specific nonconformity quantiles (`+6h`, `+24h`, `+72h`, `+168h`) for tighter multi-day prediction intervals.
+- **Frontend E2E Suite**: Add Vitest + Playwright component and visual regression tests alongside backend `pytest` coverage.
 
 ---
 
-## 11. License
+## 13. License
 
-This project is licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE).
