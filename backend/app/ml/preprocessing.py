@@ -13,14 +13,57 @@ FEATURE_COLUMNS = [
     "station_id"
 ]
 
+# Semantic groups for perturbation-based local Explainable AI
+FEATURE_GROUPS: Dict[str, Dict[str, Any]] = {
+    "Recent AQI Momentum": {
+        "columns": ["aqi_lag_1", "aqi_lag_6", "aqi_lag_12", "aqi_lag_24", "aqi_roll_mean_6", "aqi_roll_mean_24", "aqi_roll_std_24"],
+        "description": "Recent 1h–24h station AQI trajectory and volatility",
+    },
+    "PM2.5 Carryover": {
+        "columns": ["pm25_lag_1", "pm25_lag_24"],
+        "description": "Prior 1h and 24h fine particulate concentration levels",
+    },
+    "Diurnal Traffic & Boundary Cycle": {
+        "columns": ["hour_sin", "hour_cos", "day_of_week"],
+        "description": "Time-of-day rush-hour emissions and nocturnal boundary layer cycle",
+    },
+    "Wind & Rain Dispersion": {
+        "columns": ["wind_speed", "rainfall"],
+        "description": "Horizontal wind advection and wet deposition washout",
+    },
+    "Thermal & Humidity Regime": {
+        "columns": ["temperature", "humidity"],
+        "description": "Ambient temperature and relative humidity affecting aerosol condensation",
+    },
+    "Seasonal Background": {
+        "columns": ["month_sin", "month_cos"],
+        "description": "Seasonal emission and synoptic weather background",
+    },
+}
+
+# Physical sensor sanity bounds (upper limits beyond which readings indicate sensor faults)
+PHYSICAL_UPPER_BOUNDS: Dict[str, float] = {
+    "aqi": 500.0,
+    "pm25": 1500.0,
+    "pm10": 2500.0,
+    "no2": 1000.0,
+    "so2": 2000.0,
+    "co": 60.0,
+    "o3": 1000.0,
+    "humidity": 100.0,
+    "wind_speed": 150.0,
+    "rainfall": 500.0,
+}
+
+
 def clean_missing_observations(df: pd.DataFrame, max_ffill_gap: int = 3) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
-    Strictly causal missing-data preprocessing performed within each station:
+    Strictly causal missing-data and outlier preprocessing performed within each station:
     - Sorts chronologically per station.
     - Deduplicates identical (station_id, timestamp) rows keeping the last recorded entry.
+    - Clamps physically impossible negative concentrations and extreme sensor faults to NaN.
     - Forward-fills short sensor dropouts (up to `max_ffill_gap` consecutive hours) with zero
       backward leakage from future observations.
-    - Clamps physically impossible negative concentrations to NaN.
     Returns (cleaned_df, missing_report).
     """
     cleaned = df.copy()
@@ -37,11 +80,25 @@ def clean_missing_observations(df: pd.DataFrame, max_ffill_gap: int = 3) -> Tupl
     duplicates_removed = raw_rows - len(cleaned)
 
     negative_fixed = 0
-    for col in pollutant_cols:
+    for col in pollutant_cols + [c for c in ["humidity", "wind_speed", "rainfall"] if c in cleaned.columns]:
         neg_mask = cleaned[col] < 0
         if neg_mask.any():
             negative_fixed += int(neg_mask.sum())
             cleaned.loc[neg_mask, col] = np.nan
+
+    outliers_fixed = 0
+    for col, upper in PHYSICAL_UPPER_BOUNDS.items():
+        if col in cleaned.columns:
+            out_mask = cleaned[col] > upper
+            if out_mask.any():
+                outliers_fixed += int(out_mask.sum())
+                cleaned.loc[out_mask, col] = np.nan
+
+    if "temperature" in cleaned.columns:
+        temp_out = (cleaned["temperature"] < -30.0) | (cleaned["temperature"] > 60.0)
+        if temp_out.any():
+            outliers_fixed += int(temp_out.sum())
+            cleaned.loc[temp_out, "temperature"] = np.nan
 
     before_missing = {c: int(cleaned[c].isna().sum()) for c in pollutant_cols + weather_cols}
 
@@ -60,6 +117,7 @@ def clean_missing_observations(df: pd.DataFrame, max_ffill_gap: int = 3) -> Tupl
         "raw_rows": raw_rows,
         "duplicates_removed": duplicates_removed,
         "negative_values_cleaned": negative_fixed,
+        "outliers_cleaned": outliers_fixed,
         "missing_before": before_missing,
         "missing_after": after_missing,
         "forward_filled": filled_counts,

@@ -1,6 +1,7 @@
 import os
 import json
 import shutil
+import logging
 import joblib
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
@@ -12,7 +13,15 @@ from app.core.config import settings
 from app.db.database import SessionLocal
 from app.models.models import AirQualityObservation, Station, ForecastRecord, ModelMetadata
 from app.services.aqi_calculator import get_aqi_category
-from app.ml.preprocessing import FEATURE_COLUMNS
+from app.ml.preprocessing import (
+    FEATURE_COLUMNS,
+    FEATURE_GROUPS,
+    clean_missing_observations,
+    create_engineered_features,
+)
+from app.ml.evaluate import compute_regression_metrics
+
+logger = logging.getLogger("airguard.ml.predict")
 
 _CACHED_MODEL_BUNDLE = None
 _CACHED_MODEL_PATH: Optional[str] = None
@@ -44,7 +53,7 @@ def get_latest_model_bundle(db: Optional[Session] = None) -> Optional[Dict[str, 
         _CACHED_MODEL_PATH = target_path
         return _CACHED_MODEL_BUNDLE
     except Exception as e:
-        print(f"[ML Predict] Error loading model bundle: {e}")
+        logger.warning("Error loading model bundle: %s", e)
         return None
 
 
@@ -173,6 +182,171 @@ def audit_forecasts_vs_actuals(db: Session, station_id: int, limit: int = 48) ->
         "points": points,
     }
 
+
+def explain_forecast_factors(
+    bundle: Dict[str, Any],
+    X_input: pd.DataFrame,
+    base_prediction: float,
+) -> List[Dict[str, Any]]:
+    """
+    Computes local perturbation-based Explainable AI feature-group attributions
+    using the trained model and training-split median baselines.
+    """
+    main_model = bundle.get("main_model")
+    if main_model is None or X_input.empty:
+        return []
+
+    baselines = bundle.get("feature_baselines") or {
+        "hour_sin": 0.0,
+        "hour_cos": 0.0,
+        "month_sin": 0.0,
+        "month_cos": 0.0,
+        "day_of_week": 3.0,
+        "aqi_lag_1": 120.0,
+        "aqi_lag_6": 120.0,
+        "aqi_lag_12": 120.0,
+        "aqi_lag_24": 120.0,
+        "aqi_roll_mean_6": 120.0,
+        "aqi_roll_mean_24": 120.0,
+        "aqi_roll_std_24": 15.0,
+        "pm25_lag_1": 65.0,
+        "pm25_lag_24": 65.0,
+        "temperature": 25.0,
+        "humidity": 55.0,
+        "wind_speed": 7.0,
+        "rainfall": 0.0,
+        "station_id": float(X_input["station_id"].iloc[0]),
+    }
+
+    drivers: List[Dict[str, Any]] = []
+    for factor_name, meta in FEATURE_GROUPS.items():
+        X_perturbed = X_input.copy()
+        for col in meta["columns"]:
+            if col in X_perturbed.columns:
+                X_perturbed[col] = baselines.get(col, 0.0)
+        alt_pred = float(main_model.predict(X_perturbed)[0])
+        impact = round(float(base_prediction - alt_pred), 1)
+        direction = "increases" if impact > 0.5 else ("decreases" if impact < -0.5 else "neutral")
+        drivers.append({
+            "factor": factor_name,
+            "description": meta["description"],
+            "impact_aqi": impact,
+            "direction": direction,
+            "share_percent": 0.0,
+        })
+
+    total_abs = sum(abs(d["impact_aqi"]) for d in drivers)
+    for d in drivers:
+        d["share_percent"] = round((abs(d["impact_aqi"]) / total_abs) * 100.0, 1) if total_abs > 0 else 0.0
+
+    drivers.sort(key=lambda d: abs(d["impact_aqi"]), reverse=True)
+    return drivers
+
+
+def backtest_station_predictions(
+    db: Session,
+    station_id: int,
+    hours: int = 72,
+) -> Dict[str, Any]:
+    """
+    Runs honest 1-hour-ahead out-of-sample model evaluation over the station's
+    most recent historical window so users can always inspect Actual vs. Predicted
+    performance at the selected station.
+    """
+    station = db.query(Station).filter(Station.id == station_id).first()
+    if not station:
+        raise ValueError(f"Station with ID {station_id} not found.")
+
+    bundle = get_latest_model_bundle(db)
+    if bundle is None:
+        raise RuntimeError("No trained model bundle available.")
+
+    fetch_limit = min(400, max(72, hours + 48))
+    rows = (
+        db.query(
+            AirQualityObservation.timestamp,
+            AirQualityObservation.station_id,
+            AirQualityObservation.aqi,
+            AirQualityObservation.pm25,
+            AirQualityObservation.pm10,
+            AirQualityObservation.no2,
+            AirQualityObservation.so2,
+            AirQualityObservation.co,
+            AirQualityObservation.o3,
+            AirQualityObservation.temperature,
+            AirQualityObservation.humidity,
+            AirQualityObservation.wind_speed,
+            AirQualityObservation.rainfall,
+        )
+        .filter(AirQualityObservation.station_id == station_id)
+        .order_by(AirQualityObservation.timestamp.desc())
+        .limit(fetch_limit)
+        .all()
+    )
+    if len(rows) < 30:
+        return {
+            "station_id": station_id,
+            "station_name": station.name,
+            "model_version": bundle.get("version", "unknown"),
+            "matched_count": 0,
+            "metrics": None,
+            "points": [],
+        }
+
+    raw_df = pd.DataFrame(
+        list(reversed(rows)),
+        columns=[
+            "timestamp", "station_id", "aqi", "pm25", "pm10",
+            "no2", "so2", "co", "o3", "temperature", "humidity", "wind_speed", "rainfall",
+        ],
+    )
+    cleaned_df, _ = clean_missing_observations(raw_df)
+    feat_df = create_engineered_features(cleaned_df, impute_weather=True)
+    if feat_df.empty:
+        return {
+            "station_id": station_id,
+            "station_name": station.name,
+            "model_version": bundle.get("version", "unknown"),
+            "matched_count": 0,
+            "metrics": None,
+            "points": [],
+        }
+
+    eval_df = feat_df.iloc[-hours:].copy()
+    X_eval = eval_df[FEATURE_COLUMNS]
+    y_true = eval_df["aqi"].values
+    main_model = bundle["main_model"]
+    lower_model = bundle.get("lower_model")
+    upper_model = bundle.get("upper_model")
+
+    preds = np.maximum(10.0, main_model.predict(X_eval))
+    lowers = np.maximum(5.0, lower_model.predict(X_eval)) if lower_model else np.maximum(5.0, preds - 15.0)
+    uppers = np.maximum(lowers, upper_model.predict(X_eval)) if upper_model else preds + 15.0
+
+    metrics = compute_regression_metrics(y_true, preds)
+    points = []
+    for i in range(len(eval_df)):
+        act = round(float(y_true[i]), 1)
+        prd = round(float(preds[i]), 1)
+        points.append({
+            "timestamp": eval_df.iloc[i]["timestamp"].isoformat(),
+            "actual_aqi": act,
+            "predicted_aqi": prd,
+            "error": round(prd - act, 1),
+            "confidence_lower": round(float(lowers[i]), 1),
+            "confidence_upper": round(float(uppers[i]), 1),
+        })
+
+    return {
+        "station_id": station_id,
+        "station_name": station.name,
+        "model_version": bundle.get("version", "unknown"),
+        "matched_count": len(points),
+        "metrics": metrics,
+        "points": points,
+    }
+
+
 def generate_forecast(
     station_id: int, 
     horizon_hours: int = 24,
@@ -180,8 +354,8 @@ def generate_forecast(
 ) -> Dict[str, Any]:
     """
     Generates multi-hour forward air quality forecasts using the trained ML model.
-    Produces predictions, defensible quantile intervals (10th & 90th percentile),
-    and expected CPCB risk categories.
+    Produces predictions for AQI and all six CPCB criteria pollutants (when trained),
+    defensible quantile intervals (10th & 90th percentile), and local Explainable AI drivers.
     """
     should_close = False
     if db is None:
@@ -200,8 +374,11 @@ def generate_forecast(
         main_model = bundle["main_model"]
         lower_model = bundle.get("lower_model")
         upper_model = bundle.get("upper_model")
-        pm25_model = bundle.get("pm25_model")
-        pm10_model = bundle.get("pm10_model")
+        pollutant_models = dict(bundle.get("pollutant_models") or {})
+        if "pm25" not in pollutant_models and bundle.get("pm25_model") is not None:
+            pollutant_models["pm25"] = bundle.get("pm25_model")
+        if "pm10" not in pollutant_models and bundle.get("pm10_model") is not None:
+            pollutant_models["pm10"] = bundle.get("pm10_model")
         version_str = bundle.get("version", "v1.0.0")
         metrics = bundle.get("metrics", {})
 
@@ -266,6 +443,7 @@ def generate_forecast(
 
         forecast_points = []
         forecast_records_to_save = []
+        explainability_drivers: List[Dict[str, Any]] = []
 
         curr_time = latest_time
         aqi_seq = list(history_aqi)
@@ -329,8 +507,11 @@ def generate_forecast(
 
             X_input = pd.DataFrame([feature_dict])[FEATURE_COLUMNS]
 
-            pred_val = float(main_model.predict(X_input)[0])
-            pred_val = max(10.0, round(pred_val, 1))
+            raw_pred = float(main_model.predict(X_input)[0])
+            pred_val = max(10.0, round(raw_pred, 1))
+
+            if step == 1:
+                explainability_drivers = explain_forecast_factors(bundle, X_input, raw_pred)
 
             base_lower = float(lower_model.predict(X_input)[0]) if lower_model else max(5.0, pred_val - 15.0)
             base_upper = float(upper_model.predict(X_input)[0]) if upper_model else pred_val + 20.0
@@ -342,15 +523,12 @@ def generate_forecast(
             upper_val = max(lower_val, round(pred_val + horizon_spread, 1))
 
             pred_cat = get_aqi_category(pred_val)
-            if pm25_model is not None:
-                pred_pm25 = max(2.0, round(float(pm25_model.predict(X_input)[0]), 1))
-            else:
-                pred_pm25 = round(pred_val * 0.65, 1)
-
-            if pm10_model is not None:
-                pred_pm10 = max(5.0, round(float(pm10_model.predict(X_input)[0]), 1))
-            else:
-                pred_pm10 = round(pred_val * 1.35, 1)
+            pred_pm25 = max(2.0, round(float(pollutant_models["pm25"].predict(X_input)[0]), 1)) if "pm25" in pollutant_models else round(pred_val * 0.65, 1)
+            pred_pm10 = max(5.0, round(float(pollutant_models["pm10"].predict(X_input)[0]), 1)) if "pm10" in pollutant_models else round(pred_val * 1.35, 1)
+            pred_no2 = max(1.0, round(float(pollutant_models["no2"].predict(X_input)[0]), 1)) if "no2" in pollutant_models else None
+            pred_so2 = max(1.0, round(float(pollutant_models["so2"].predict(X_input)[0]), 1)) if "so2" in pollutant_models else None
+            pred_co = max(0.05, round(float(pollutant_models["co"].predict(X_input)[0]), 2)) if "co" in pollutant_models else None
+            pred_o3 = max(1.0, round(float(pollutant_models["o3"].predict(X_input)[0]), 1)) if "o3" in pollutant_models else None
 
             # Append for autoregressive feedforward in subsequent hours
             aqi_seq.append(pred_val)
@@ -366,6 +544,10 @@ def generate_forecast(
                     "confidence_upper": upper_val,
                     "predicted_pm25": pred_pm25,
                     "predicted_pm10": pred_pm10,
+                    "predicted_no2": pred_no2,
+                    "predicted_so2": pred_so2,
+                    "predicted_co": pred_co,
+                    "predicted_o3": pred_o3,
                 }
                 forecast_points.append(forecast_point)
 
@@ -380,6 +562,10 @@ def generate_forecast(
                     confidence_upper=upper_val,
                     predicted_pm25=pred_pm25,
                     predicted_pm10=pred_pm10,
+                    predicted_no2=pred_no2,
+                    predicted_so2=pred_so2,
+                    predicted_co=pred_co,
+                    predicted_o3=pred_o3,
                     model_version=version_str
                 )
                 forecast_records_to_save.append(rec)
@@ -405,7 +591,9 @@ def generate_forecast(
             "model_version": version_str,
             "current_aqi": latest_obs.aqi,
             "current_category": latest_obs.aqi_category,
+            "data_source": latest_obs.data_source or "sample_dataset",
             "forecasts": forecast_points,
+            "explainability": explainability_drivers,
             "model_r2": metrics.get("r2"),
             "model_mae": metrics.get("mae"),
             "caveats": caveat_text

@@ -11,11 +11,27 @@ def ensure_schema_migrations(engine: Engine) -> None:
     (important for existing SQLite databases created before schema upgrades).
     """
     inspector = inspect(engine)
-    if "alert_records" not in inspector.get_table_names():
+    tables = set(inspector.get_table_names())
+    is_sqlite = engine.dialect.name == "sqlite"
+
+    if "forecast_records" in tables:
+        fc_cols = {col["name"] for col in inspector.get_columns("forecast_records")}
+        fc_additions = [
+            ("predicted_no2", "FLOAT"),
+            ("predicted_so2", "FLOAT"),
+            ("predicted_co", "FLOAT"),
+            ("predicted_o3", "FLOAT"),
+        ]
+        with engine.begin() as conn:
+            for col_name, col_type in fc_additions:
+                if col_name not in fc_cols:
+                    conn.execute(text(f"ALTER TABLE forecast_records ADD COLUMN {col_name} {col_type}"))
+                    logger.info("Added column forecast_records.%s", col_name)
+
+    if "alert_records" not in tables:
         return
 
     existing_cols = {col["name"] for col in inspector.get_columns("alert_records")}
-    is_sqlite = engine.dialect.name == "sqlite"
 
     additions = [
         ("health_recommendation", "TEXT"),

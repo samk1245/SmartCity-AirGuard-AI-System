@@ -89,6 +89,10 @@ class ForecastRecord(Base):
     
     predicted_pm25 = Column(Float, nullable=True)
     predicted_pm10 = Column(Float, nullable=True)
+    predicted_no2 = Column(Float, nullable=True)
+    predicted_so2 = Column(Float, nullable=True)
+    predicted_co = Column(Float, nullable=True)
+    predicted_o3 = Column(Float, nullable=True)
     model_version = Column(String(50), nullable=False)
 
     station = relationship("Station", back_populates="forecasts")

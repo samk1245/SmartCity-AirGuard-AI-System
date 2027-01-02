@@ -120,6 +120,21 @@ export interface HistoricalAnalytics {
   data_sources?: Record<string, number>;
   compliance_summary?: ComplianceSummary | null;
   trend_summary?: TrendSummary | null;
+  weather_scatter?: Array<{
+    aqi: number;
+    temperature: number;
+    humidity: number;
+    wind_speed: number;
+    rainfall: number;
+  }>;
+}
+
+export interface ForecastDriver {
+  factor: string;
+  description: string;
+  impact_aqi: number;
+  direction: 'increases' | 'decreases' | 'neutral';
+  share_percent: number;
 }
 
 export interface ForecastPoint {
@@ -131,6 +146,10 @@ export interface ForecastPoint {
   confidence_upper?: number;
   predicted_pm25?: number;
   predicted_pm10?: number;
+  predicted_no2?: number | null;
+  predicted_so2?: number | null;
+  predicted_co?: number | null;
+  predicted_o3?: number | null;
 }
 
 export interface ForecastData {
@@ -141,10 +160,99 @@ export interface ForecastData {
   model_version: string;
   current_aqi: number;
   current_category: string;
+  data_source?: string;
   forecasts: ForecastPoint[];
+  explainability?: ForecastDriver[];
   model_r2?: number;
   model_mae?: number;
   caveats: string;
+}
+
+export interface BacktestResponse {
+  station_id: number;
+  station_name: string;
+  model_version: string;
+  matched_count: number;
+  metrics: {
+    mae: number;
+    rmse: number;
+    r2: number;
+    mape_percent: number;
+  } | null;
+  points: Array<{
+    timestamp: string;
+    actual_aqi: number;
+    predicted_aqi: number;
+    error: number;
+    confidence_lower?: number;
+    confidence_upper?: number;
+  }>;
+}
+
+export interface AnomalyItem {
+  timestamp: string;
+  station_id: number;
+  station_name: string;
+  city_name: string;
+  aqi: number;
+  baseline_aqi: number;
+  z_score: number;
+  hourly_delta: number;
+  pm25: number | null;
+  pm10: number | null;
+  no2: number | null;
+  wind_speed: number | null;
+  anomaly_type: string;
+  severity: 'Critical' | 'High' | 'Moderate';
+  reason: string;
+}
+
+export interface AnomalyResponse {
+  city: string;
+  station_id: number | null;
+  total_analyzed: number;
+  anomaly_count: number;
+  spike_count: number;
+  multivariate_count: number;
+  anomaly_rate_percent: number;
+  z_threshold: number;
+  anomalies: AnomalyItem[];
+  timeline: Array<{
+    date: string;
+    avg_aqi: number;
+    max_aqi: number;
+    anomalies: number;
+  }>;
+}
+
+export interface ZoneInsightItem {
+  zone_type: string;
+  station_count: number;
+  avg_aqi: number;
+  category: string;
+  avg_pm25: number | null;
+  avg_pm10: number | null;
+  avg_no2: number | null;
+  avg_so2: number | null;
+  avg_co: number | null;
+  pm25_pm10_ratio: number | null;
+}
+
+export interface ZoneInsightsResponse {
+  city: string;
+  total_stations: number;
+  zones: ZoneInsightItem[];
+  station_classifications: Array<{
+    station_id: number;
+    station_name: string;
+    city_name: string;
+    zone_type: string;
+    latest_aqi: number | null;
+    no2: number | null;
+    so2: number | null;
+    co: number | null;
+  }>;
+  insights: string[];
 }
 
 export interface AlertItem {
@@ -234,11 +342,46 @@ export interface ModelMetrics {
     persistence_lag24_mae?: number;
     persistence_lag24_rmse?: number;
     vs_lag24_improvement_percent?: number;
+    cv_mae_mean?: number;
+    cv_mae_std?: number;
+    cv_rmse_mean?: number;
+    cv_r2_mean?: number;
     pm25_mae?: number;
     pm25_r2?: number;
     pm10_mae?: number;
     pm10_r2?: number;
+    no2_mae?: number;
+    no2_r2?: number;
+    so2_mae?: number;
+    so2_r2?: number;
+    co_mae?: number;
+    co_r2?: number;
+    o3_mae?: number;
+    o3_r2?: number;
   };
+  cv_metrics?: {
+    n_splits: number;
+    cv_mae_mean: number;
+    cv_mae_std: number;
+    cv_rmse_mean: number;
+    cv_r2_mean: number;
+  } | null;
+  model_comparison?: Array<{
+    model_name: string;
+    mae: number;
+    rmse: number;
+    r2: number;
+    mape_percent: number;
+    fit_time_sec: number;
+    train_rows_used: number;
+  }>;
+  pollutant_metrics?: Record<string, {
+    mae: number;
+    rmse: number;
+    r2: number;
+    mape_percent: number;
+    algorithm?: string;
+  }> | null;
   pm25_metrics?: {
     mae: number;
     rmse: number;

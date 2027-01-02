@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 import joblib
@@ -15,7 +16,7 @@ from sklearn.inspection import permutation_importance
 
 from app.core.config import settings
 from app.db.database import SessionLocal
-from app.models.models import AirQualityObservation, ModelMetadata, Station
+from app.models.models import AirQualityObservation, ModelMetadata
 from app.ml.preprocessing import (
     clean_missing_observations,
     create_engineered_features,
@@ -23,25 +24,32 @@ from app.ml.preprocessing import (
     impute_weather_split,
     FEATURE_COLUMNS,
 )
-from app.ml.evaluate import compute_regression_metrics, compute_residual_diagnostics
+from app.ml.evaluate import (
+    compute_regression_metrics,
+    compute_residual_diagnostics,
+    compute_time_series_cv,
+    benchmark_regression_models,
+)
 
+logger = logging.getLogger("airguard.ml.train")
 
 SUPPORTED_MODEL_TYPES = ("HistGradientBoosting", "RandomForest", "ExtraTrees", "Ridge")
+CRITERIA_POLLUTANTS = ("pm25", "pm10", "no2", "so2", "co", "o3")
 
 
 def _build_regressor(model_type: str):
     if model_type == "RandomForest":
         return RandomForestRegressor(
-            n_estimators=100,
-            max_depth=16,
+            n_estimators=80,
+            max_depth=14,
             min_samples_split=4,
             n_jobs=-1,
             random_state=42,
         )
     if model_type == "ExtraTrees":
         return ExtraTreesRegressor(
-            n_estimators=100,
-            max_depth=18,
+            n_estimators=80,
+            max_depth=16,
             min_samples_split=4,
             n_jobs=-1,
             random_state=42,
@@ -76,42 +84,77 @@ def _compute_feature_importances(model, X_test: pd.DataFrame, y_test: pd.Series)
     importances.sort(key=lambda item: item["importance"], reverse=True)
     return importances
 
+
+def _train_pollutant_submodel(
+    pollutant: str,
+    model_type: str,
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    X_train: pd.DataFrame,
+    X_test: pd.DataFrame,
+) -> tuple:
+    """Train and evaluate a dedicated sub-model for one criteria pollutant."""
+    if pollutant not in train_df.columns or pollutant not in test_df.columns:
+        return None, None
+    tr_mask = train_df[pollutant].notna()
+    te_mask = test_df[pollutant].notna()
+    if tr_mask.sum() < 100 or te_mask.sum() < 20:
+        return None, None
+
+    # Use fast HistGradientBoosting for secondary pollutant sub-models when RF/ET would be slow on 200k+ rows,
+    # while matching the selected regressor for primary particulates and smaller sets.
+    sub_algo = model_type if (model_type in ("HistGradientBoosting", "Ridge") or tr_mask.sum() <= 60000) else "HistGradientBoosting"
+    sub_model = _build_regressor(sub_algo)
+    sub_model.fit(X_train[tr_mask], train_df.loc[tr_mask, pollutant])
+    sub_preds = sub_model.predict(X_test[te_mask])
+    sub_metrics = compute_regression_metrics(test_df.loc[te_mask, pollutant].values, sub_preds)
+    sub_metrics["algorithm"] = sub_algo
+    return sub_model, sub_metrics
+
+
 def train_and_save_model(
     model_type: str = "HistGradientBoosting",
     test_ratio: float = 0.2,
-    target_col: str = "aqi"
+    target_col: str = "aqi",
+    run_benchmark: bool = True,
 ) -> Dict[str, Any]:
     """
-    Trains a high-performance machine learning model on historical observations
-    using strict chronological validation and quantiles for confidence bounds.
+    Trains machine learning models for AQI and all six CPCB criteria pollutants
+    (PM2.5, PM10, NO2, SO2, CO, O3) using strict chronological validation,
+    TimeSeriesSplit CV, and quantile bounds for confidence intervals.
     """
     db: Session = SessionLocal()
     try:
-        # Load observations from DB
-        query = db.query(AirQualityObservation).order_by(AirQualityObservation.timestamp.asc())
-        data = [
-            {
-                "timestamp": obs.timestamp,
-                "station_id": obs.station_id,
-                "aqi": obs.aqi,
-                "pm25": obs.pm25,
-                "pm10": obs.pm10,
-                "no2": obs.no2,
-                "so2": obs.so2,
-                "co": obs.co,
-                "o3": obs.o3,
-                "temperature": obs.temperature,
-                "humidity": obs.humidity,
-                "wind_speed": obs.wind_speed,
-                "rainfall": obs.rainfall,
-            }
-            for obs in query.all()
-        ]
+        rows = (
+            db.query(
+                AirQualityObservation.timestamp,
+                AirQualityObservation.station_id,
+                AirQualityObservation.aqi,
+                AirQualityObservation.pm25,
+                AirQualityObservation.pm10,
+                AirQualityObservation.no2,
+                AirQualityObservation.so2,
+                AirQualityObservation.co,
+                AirQualityObservation.o3,
+                AirQualityObservation.temperature,
+                AirQualityObservation.humidity,
+                AirQualityObservation.wind_speed,
+                AirQualityObservation.rainfall,
+            )
+            .order_by(AirQualityObservation.timestamp.asc())
+            .all()
+        )
 
-        if len(data) < 200:
-            raise ValueError(f"Insufficient training observations: found {len(data)}, required at least 200.")
+        if len(rows) < 200:
+            raise ValueError(f"Insufficient training observations: found {len(rows)}, required at least 200.")
 
-        raw_df = pd.DataFrame(data)
+        raw_df = pd.DataFrame(
+            rows,
+            columns=[
+                "timestamp", "station_id", "aqi", "pm25", "pm10",
+                "no2", "so2", "co", "o3", "temperature", "humidity", "wind_speed", "rainfall",
+            ],
+        )
         cleaned_df, data_quality = clean_missing_observations(raw_df)
         feat_df = create_engineered_features(cleaned_df, impute_weather=False)
 
@@ -130,14 +173,16 @@ def train_and_save_model(
         lag1_preds = test_df["aqi_lag_1"].values if target_col == "aqi" and "aqi_lag_1" in test_df.columns else None
         lag24_preds = test_df["aqi_lag_24"].values if target_col == "aqi" and "aqi_lag_24" in test_df.columns else None
 
-        # 2. Main Selected Model
+        # 2. Main Selected Model + TimeSeriesSplit CV (train split only)
         if model_type not in SUPPORTED_MODEL_TYPES:
             model_type = "HistGradientBoosting"
+        cv_metrics = compute_time_series_cv(lambda: _build_regressor(model_type), X_train, y_train, n_splits=3)
+
         main_model = _build_regressor(model_type)
         main_model.fit(X_train, y_train)
         preds = main_model.predict(X_test)
 
-        # 3. Defensible Quantile Models for Uncertainty / Prediction Intervals
+        # 3. Quantile Models for 10th-90th Prediction Intervals
         lower_model = HistGradientBoostingRegressor(
             loss="quantile", quantile=0.10, max_iter=80, max_depth=8, random_state=42
         )
@@ -156,41 +201,47 @@ def train_and_save_model(
             persistence_lag1_pred=lag1_preds,
             persistence_lag24_pred=lag24_preds,
         )
+        if cv_metrics:
+            metrics["cv_mae_mean"] = cv_metrics["cv_mae_mean"]
+            metrics["cv_mae_std"] = cv_metrics["cv_mae_std"]
+            metrics["cv_rmse_mean"] = cv_metrics["cv_rmse_mean"]
+            metrics["cv_r2_mean"] = cv_metrics["cv_r2_mean"]
+
         residuals = compute_residual_diagnostics(y_test.values, preds)
         feature_importances = _compute_feature_importances(main_model, X_test, y_test)
 
-        # 5. Dedicated PM2.5 and PM10 forecasting sub-models
-        pm25_model = None
-        pm10_model = None
-        pm25_metrics = None
-        pm10_metrics = None
-
-        pm25_train_mask = train_df["pm25"].notna()
-        pm25_test_mask = test_df["pm25"].notna()
-        if pm25_train_mask.sum() >= 100 and pm25_test_mask.sum() >= 20:
-            pm25_model = _build_regressor(model_type)
-            pm25_model.fit(X_train[pm25_train_mask], train_df.loc[pm25_train_mask, "pm25"])
-            pm25_preds = pm25_model.predict(X_test[pm25_test_mask])
-            pm25_metrics = compute_regression_metrics(
-                test_df.loc[pm25_test_mask, "pm25"].values, pm25_preds
+        # 5. Multi-Model Benchmark Comparison on identical chronological split
+        model_comparison = (
+            benchmark_regression_models(
+                SUPPORTED_MODEL_TYPES, _build_regressor, X_train, y_train, X_test, y_test
             )
+            if run_benchmark
+            else []
+        )
 
-        pm10_train_mask = train_df["pm10"].notna()
-        pm10_test_mask = test_df["pm10"].notna()
-        if pm10_train_mask.sum() >= 100 and pm10_test_mask.sum() >= 20:
-            pm10_model = _build_regressor(model_type)
-            pm10_model.fit(X_train[pm10_train_mask], train_df.loc[pm10_train_mask, "pm10"])
-            pm10_preds = pm10_model.predict(X_test[pm10_test_mask])
-            pm10_metrics = compute_regression_metrics(
-                test_df.loc[pm10_test_mask, "pm10"].values, pm10_preds
+        # 6. Dedicated sub-models for ALL 6 CPCB criteria pollutants
+        pollutant_models: Dict[str, Any] = {}
+        pollutant_metrics: Dict[str, Any] = {}
+        for pol in CRITERIA_POLLUTANTS:
+            sub_m, sub_met = _train_pollutant_submodel(
+                pol, model_type, train_df, test_df, X_train, X_test
             )
+            if sub_m is not None and sub_met is not None:
+                pollutant_models[pol] = sub_m
+                pollutant_metrics[pol] = sub_met
+                metrics[f"{pol}_mae"] = sub_met["mae"]
+                metrics[f"{pol}_r2"] = sub_met["r2"]
 
-        if pm25_metrics:
-            metrics["pm25_mae"] = pm25_metrics["mae"]
-            metrics["pm25_r2"] = pm25_metrics["r2"]
-        if pm10_metrics:
-            metrics["pm10_mae"] = pm10_metrics["mae"]
-            metrics["pm10_r2"] = pm10_metrics["r2"]
+        pm25_model = pollutant_models.get("pm25")
+        pm10_model = pollutant_models.get("pm10")
+        pm25_metrics = pollutant_metrics.get("pm25")
+        pm10_metrics = pollutant_metrics.get("pm10")
+
+        # Feature medians from training split for local perturbation explainability
+        feature_baselines = {
+            col: float(train_df[col].median()) if col in train_df.columns else 0.0
+            for col in FEATURE_COLUMNS
+        }
 
         # Actual vs Predicted comparison sample for evaluation visualization (up to 60 points)
         sample_indices = np.linspace(0, len(test_df) - 1, min(60, len(test_df)), dtype=int)
@@ -218,14 +269,19 @@ def train_and_save_model(
             "model_type": model_type,
             "target": target_col,
             "feature_columns": FEATURE_COLUMNS,
+            "feature_baselines": feature_baselines,
             "main_model": main_model,
             "lower_model": lower_model,
             "upper_model": upper_model,
             "pm25_model": pm25_model,
             "pm10_model": pm10_model,
+            "pollutant_models": pollutant_models,
             "metrics": metrics,
+            "cv_metrics": cv_metrics,
+            "model_comparison": model_comparison,
             "pm25_metrics": pm25_metrics,
             "pm10_metrics": pm10_metrics,
+            "pollutant_metrics": pollutant_metrics,
             "feature_importances": feature_importances,
             "residuals_summary": residuals["summary"],
             "residual_histogram": residuals["histogram"],
@@ -235,11 +291,30 @@ def train_and_save_model(
         }
 
         joblib.dump(bundle, model_path)
-        print(f"[ML Train] Saved trained model bundle to {model_path}")
+        logger.info("Saved trained model bundle to %s", model_path)
 
-        # Update latest model file
         latest_path = os.path.join(settings.MODELS_DIR, "airguard_latest_model.joblib")
         joblib.dump(bundle, latest_path)
+
+        # Persist reproducible evaluation report JSON
+        eval_report = {
+            "version": version_str,
+            "model_name": model_type,
+            "trained_at": bundle["trained_at"],
+            "train_samples": int(len(train_df)),
+            "test_samples": int(len(test_df)),
+            "split_boundary_timestamp": str(test_df["timestamp"].min()) if not test_df.empty else None,
+            "metrics": metrics,
+            "cv_metrics": cv_metrics,
+            "model_comparison": model_comparison,
+            "pollutant_metrics": pollutant_metrics,
+            "residuals_summary": residuals["summary"],
+            "feature_importances": feature_importances,
+            "data_quality": data_quality,
+        }
+        report_path = os.path.join(settings.MODELS_DIR, "model_evaluation_report.json")
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump(eval_report, fh, indent=2)
 
         from app.ml.predict import invalidate_model_cache
         invalidate_model_cache()
@@ -271,8 +346,11 @@ def train_and_save_model(
             "train_samples": len(train_df),
             "test_samples": len(test_df),
             "metrics": metrics,
+            "cv_metrics": cv_metrics,
+            "model_comparison": model_comparison,
             "pm25_metrics": pm25_metrics,
             "pm10_metrics": pm10_metrics,
+            "pollutant_metrics": pollutant_metrics,
             "features_used": FEATURE_COLUMNS,
             "feature_importances": feature_importances,
             "residuals_summary": residuals["summary"],
@@ -286,5 +364,6 @@ def train_and_save_model(
         db.close()
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     res = train_and_save_model()
     print("[ML Train Result]:", json.dumps(res["metrics"], indent=2))

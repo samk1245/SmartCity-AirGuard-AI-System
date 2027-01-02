@@ -103,8 +103,17 @@ class HistoricalAnalyticsResponse(BaseModel):
     data_sources: Dict[str, int] = {}
     compliance_summary: Optional[Dict[str, Any]] = None
     trend_summary: Optional[Dict[str, Any]] = None
+    weather_scatter: List[Dict[str, Any]] = []
 
 # Predictions & Forecasts
+class ForecastDriver(BaseModel):
+    factor: str
+    description: str
+    impact_aqi: float
+    direction: str  # "increases" | "decreases" | "neutral"
+    share_percent: float
+
+
 class ForecastPoint(BaseModel):
     target_time: datetime
     horizon_hours: int
@@ -114,6 +123,11 @@ class ForecastPoint(BaseModel):
     confidence_upper: Optional[float] = None
     predicted_pm25: Optional[float] = None
     predicted_pm10: Optional[float] = None
+    predicted_no2: Optional[float] = None
+    predicted_so2: Optional[float] = None
+    predicted_co: Optional[float] = None
+    predicted_o3: Optional[float] = None
+
 
 class ForecastResponse(BaseModel):
     station_id: int
@@ -123,7 +137,9 @@ class ForecastResponse(BaseModel):
     model_version: str
     current_aqi: float
     current_category: str
+    data_source: str = "sample_dataset"
     forecasts: List[ForecastPoint]
+    explainability: List[ForecastDriver] = []
     model_r2: Optional[float] = None
     model_mae: Optional[float] = None
     caveats: str

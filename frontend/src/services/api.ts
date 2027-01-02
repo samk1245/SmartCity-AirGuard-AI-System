@@ -14,6 +14,9 @@ import {
   HotspotItem,
   StateAnalyticsItem,
   CityComparisonHistoryResponse,
+  BacktestResponse,
+  AnomalyResponse,
+  ZoneInsightsResponse,
   LiveAtmosphericData,
   GeocodingResult,
   GlobePoint,
@@ -115,10 +118,74 @@ export const api = {
     return await res.json();
   },
 
-  // Forecast Audit (Actual vs Predicted)
+  // Forecast Audit & Station Backtest (Actual vs Predicted)
   async getPredictionAudit(stationId: number, limit: number = 48): Promise<PredictionAuditResponse> {
     const res = await fetch(`${API_BASE}/predictions/audit?station_id=${stationId}&limit=${limit}`);
     if (!res.ok) throw new Error(`Failed to audit predictions (${res.status})`);
+    return await res.json();
+  },
+
+  async getPredictionBacktest(stationId: number, hours: number = 72): Promise<BacktestResponse> {
+    const res = await fetch(`${API_BASE}/predictions/backtest?station_id=${stationId}&hours=${hours}`);
+    if (!res.ok) throw new Error(`Failed to run station backtest (${res.status})`);
+    return await res.json();
+  },
+
+  async getModelComparison(): Promise<{
+    active_version: string;
+    active_model: string;
+    cv_metrics: any;
+    models: Array<{
+      model_name: string;
+      mae: number;
+      rmse: number;
+      r2: number;
+      mape_percent: number;
+      fit_time_sec: number;
+      train_rows_used: number;
+    }>;
+    pollutant_metrics: Record<string, any>;
+  }> {
+    const res = await fetch(`${API_BASE}/models/comparison`);
+    if (!res.ok) throw new Error(`Failed to fetch model comparison (${res.status})`);
+    return await res.json();
+  },
+
+  async getAnomalies(params?: {
+    cityName?: string;
+    stationId?: number;
+    startDate?: string;
+    endDate?: string;
+    zThreshold?: number;
+    limit?: number;
+  }): Promise<AnomalyResponse> {
+    const q = new URLSearchParams();
+    if (params?.cityName && params.cityName !== 'All') q.append('city_name', params.cityName);
+    if (params?.stationId) q.append('station_id', params.stationId.toString());
+    if (params?.startDate) q.append('start_date', params.startDate);
+    if (params?.endDate) q.append('end_date', params.endDate);
+    if (params?.zThreshold) q.append('z_threshold', params.zThreshold.toString());
+    if (params?.limit) q.append('limit', params.limit.toString());
+    const res = await fetch(`${API_BASE}/analytics/anomalies?${q.toString()}`);
+    if (!res.ok) throw new Error(`Failed to detect pollution anomalies (${res.status})`);
+    return await res.json();
+  },
+
+  async getZoneInsights(cityName?: string): Promise<ZoneInsightsResponse> {
+    const q = new URLSearchParams();
+    if (cityName && cityName !== 'All') q.append('city_name', cityName);
+    const res = await fetch(`${API_BASE}/analytics/zone-insights?${q.toString()}`);
+    if (!res.ok) throw new Error(`Failed to fetch zone insights (${res.status})`);
+    return await res.json();
+  },
+
+  async getLiveCityAtmospheric(cityName: string): Promise<LiveAtmosphericData> {
+    const q = new URLSearchParams({ city_name: cityName });
+    const res = await fetch(`${API_BASE}/air-quality/live-city?${q.toString()}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Live API sync failed' }));
+      throw new Error(err.detail || `Live API sync failed (${res.status})`);
+    }
     return await res.json();
   },
 
