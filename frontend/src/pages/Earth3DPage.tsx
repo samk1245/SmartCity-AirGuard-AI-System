@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Globe,
   Search,
@@ -6,15 +6,11 @@ import {
   Wind,
   Droplets,
   Thermometer,
-  ShieldAlert,
   Sparkles,
-  ExternalLink,
-  Navigation,
   Compass,
   AlertTriangle,
   MapPin,
   Building2,
-  Layers
 } from 'lucide-react';
 import { ThreeDGlobe } from '../components/ThreeDGlobe';
 import { CityDigitalTwin3D } from '../components/CityDigitalTwin3D';
@@ -42,24 +38,8 @@ export const Earth3DPage: React.FC<Earth3DPageProps> = ({
   const [geoError, setGeoError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'globe' | 'city'>('globe');
 
-  // Load initial 3D globe points
-  useEffect(() => {
-    const fetchPoints = async () => {
-      try {
-        const pts = await api.getGlobePoints();
-        setGlobePoints(pts);
-        if (pts.length > 0) {
-          handleSelectCity(pts[0]);
-        }
-      } catch (err) {
-        console.error('Failed to load globe points:', err);
-      }
-    };
-    fetchPoints();
-  }, []);
-
   // Fetch atmospheric data & AI insights whenever a point is selected
-  const handleSelectCity = async (pt: GlobePoint | { name: string; latitude: number; longitude: number; country?: string }) => {
+  const handleSelectCity = useCallback(async (pt: GlobePoint | { name: string; latitude: number; longitude: number; country?: string }) => {
     setSelectedPoint({
       name: pt.name,
       country: pt.country || '',
@@ -96,7 +76,23 @@ export const Earth3DPage: React.FC<Earth3DPageProps> = ({
     } finally {
       setLoadingAtmosphere(false);
     }
-  };
+  }, []);
+
+  // Load initial 3D globe points
+  useEffect(() => {
+    const fetchPoints = async () => {
+      try {
+        const pts = await api.getGlobePoints();
+        setGlobePoints(pts);
+        if (pts.length > 0) {
+          handleSelectCity(pts[0]);
+        }
+      } catch (err) {
+        console.error('Failed to load globe points:', err);
+      }
+    };
+    fetchPoints();
+  }, [handleSelectCity]);
 
   // Live browser geolocation
   const handleUseMyLocation = () => {

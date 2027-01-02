@@ -4,9 +4,10 @@ Calculates exposure deltas between departure and destination cities with transit
 """
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import func
 from app.models.models import City, Station, AirQualityObservation
 from app.services.aqi_calculator import get_aqi_category
+
 
 def analyze_travel_route(
     db: Session,
@@ -14,34 +15,47 @@ def analyze_travel_route(
     destination_city_name: str
 ) -> Dict[str, Any]:
     """
-    Computes comparative exposure metrics and travel guidance between two cities.
+    Computes comparative exposure metrics and travel guidance between two monitored cities.
     """
     def get_city_metrics(city_name: str):
         city = db.query(City).filter(City.name.ilike(f"%{city_name}%")).first()
         if not city:
             return None
-        
+
         stations = [s for s in city.stations if s.is_active]
         if not stations:
             return None
-            
-        readings = []
-        for st in stations:
-            latest = db.query(AirQualityObservation)\
-                .filter(AirQualityObservation.station_id == st.id)\
-                .order_by(desc(AirQualityObservation.timestamp))\
-                .first()
-            if latest:
-                readings.append(latest)
-                
+
+        st_ids = [s.id for s in stations]
+        subq = (
+            db.query(
+                AirQualityObservation.station_id,
+                func.max(AirQualityObservation.timestamp).label("max_ts"),
+            )
+            .filter(AirQualityObservation.station_id.in_(st_ids))
+            .group_by(AirQualityObservation.station_id)
+            .subquery()
+        )
+        readings = (
+            db.query(AirQualityObservation)
+            .join(
+                subq,
+                (AirQualityObservation.station_id == subq.c.station_id)
+                & (AirQualityObservation.timestamp == subq.c.max_ts),
+            )
+            .all()
+        )
+
         if not readings:
             return None
-            
+
         avg_aqi = round(sum(r.aqi for r in readings) / len(readings), 1)
-        avg_pm25 = round(sum(r.pm25 for r in readings if r.pm25) / len(readings), 1)
-        avg_pm10 = round(sum(r.pm10 for r in readings if r.pm10) / len(readings), 1)
+        pm25_vals = [r.pm25 for r in readings if r.pm25 is not None]
+        pm10_vals = [r.pm10 for r in readings if r.pm10 is not None]
+        avg_pm25 = round(sum(pm25_vals) / len(pm25_vals), 1) if pm25_vals else None
+        avg_pm10 = round(sum(pm10_vals) / len(pm10_vals), 1) if pm10_vals else None
         dominant = readings[0].primary_pollutant or "pm25"
-        
+
         return {
             "city": city.name,
             "state": city.state,
@@ -50,30 +64,17 @@ def analyze_travel_route(
             "pm25": avg_pm25,
             "pm10": avg_pm10,
             "dominant_pollutant": dominant.upper(),
-            "station_count": len(readings)
+            "station_count": len(readings),
+            "data_source": readings[0].data_source or "sample_dataset",
         }
 
-    origin = get_city_metrics(origin_city_name) or {
-        "city": origin_city_name,
-        "state": "Origin",
-        "aqi": 75.0,
-        "category": "Satisfactory",
-        "pm25": 45.0,
-        "pm10": 85.0,
-        "dominant_pollutant": "PM2.5",
-        "station_count": 2
-    }
+    origin = get_city_metrics(origin_city_name)
+    if origin is None:
+        raise ValueError(f"No monitoring data available for origin city '{origin_city_name}'.")
 
-    destination = get_city_metrics(destination_city_name) or {
-        "city": destination_city_name,
-        "state": "Destination",
-        "aqi": 265.0,
-        "category": "Poor",
-        "pm25": 115.0,
-        "pm10": 220.0,
-        "dominant_pollutant": "PM2.5",
-        "station_count": 3
-    }
+    destination = get_city_metrics(destination_city_name)
+    if destination is None:
+        raise ValueError(f"No monitoring data available for destination city '{destination_city_name}'.")
 
     # Exposure Delta Calculation
     aqi_delta = round(destination["aqi"] - origin["aqi"], 1)

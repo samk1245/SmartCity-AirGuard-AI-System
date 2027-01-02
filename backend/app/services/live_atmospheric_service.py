@@ -1,8 +1,11 @@
 import time
 import math
+import logging
 from typing import Dict, Any, List, Optional
 import httpx
 from app.services.aqi_calculator import calculate_cpcb_aqi, get_aqi_category
+
+logger = logging.getLogger("airguard.services.live_atmospheric")
 
 # Simple in-memory cache for external atmospheric API calls (5 minutes TTL)
 _ATMOSPHERIC_CACHE: Dict[str, Dict[str, Any]] = {}
@@ -75,14 +78,14 @@ async def fetch_live_atmospheric_data(lat: float, lng: float, city_name: Optiona
             if r_aq.status_code == 200:
                 aq_data = r_aq.json()
         except Exception as e:
-            print(f"[Live Atmospheric] Warning fetching air quality: {e}")
+            logger.warning("Failed fetching live air quality from Open-Meteo: %s", e)
 
         try:
             r_w = await client.get(weather_url)
             if r_w.status_code == 200:
                 weather_data = r_w.json()
         except Exception as e:
-            print(f"[Live Atmospheric] Warning fetching weather: {e}")
+            logger.warning("Failed fetching live weather from Open-Meteo: %s", e)
 
     # Process pollutant readings
     curr_aq = aq_data.get("current", {})
@@ -200,7 +203,7 @@ async def reverse_geocode_coordinates(lat: float, lng: float) -> Dict[str, Any]:
                     "longitude": lng
                 }
         except Exception as e:
-            print(f"[Reverse Geocode] Error: {e}")
+            logger.warning("Reverse geocode lookup error: %s", e)
 
     return {
         "display_name": f"{lat:.4f}° N, {lng:.4f}° E",
@@ -238,7 +241,7 @@ async def search_geocoding_locations(query: str) -> List[Dict[str, Any]]:
                     for item in results
                 ]
         except Exception as e:
-            print(f"[Geocoding Search] Error searching locations: {e}")
+            logger.warning("Geocoding search error: %s", e)
             return []
 
     return []
