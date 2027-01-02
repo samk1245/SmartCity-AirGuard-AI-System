@@ -11,6 +11,7 @@ import {
   HeartPulse,
   AlertCircle,
   RefreshCw,
+  Factory,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -25,9 +26,10 @@ import {
   Legend,
 } from 'recharts';
 import { api } from '../services/api';
-import { HistoricalAnalytics, StateAnalyticsItem } from '../types';
+import { HistoricalAnalytics, StateAnalyticsItem, ZoneInsightsResponse } from '../types';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { SkeletonChart } from '../components/SkeletonLoader';
+import { useToast } from '../context/ToastContext';
 import { playCyberClick } from '../utils/audioSystem';
 
 interface EnvironmentalAnalyticsPageProps {
@@ -37,6 +39,7 @@ interface EnvironmentalAnalyticsPageProps {
 export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProps> = ({
   selectedCity = 'All',
 }) => {
+  const toast = useToast();
   const [aggregation, setAggregation] = useState<'hourly' | 'daily' | 'weekly' | 'monthly'>('daily');
   const [pollutantKey, setPollutantKey] = useState<'avg_aqi' | 'avg_pm25' | 'avg_pm10' | 'avg_no2' | 'avg_so2' | 'avg_co' | 'avg_o3'>('avg_aqi');
   const [startDate, setStartDate] = useState<string>('');
@@ -44,6 +47,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
   const [analytics, setAnalytics] = useState<HistoricalAnalytics | null>(null);
   const [seasonal, setSeasonal] = useState<Array<{ season: string; avg_aqi: number | null; avg_pm25: number | null; avg_pm10: number | null; observations: number }>>([]);
   const [states, setStates] = useState<StateAnalyticsItem[]>([]);
+  const [zoneInsights, setZoneInsights] = useState<ZoneInsightsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,7 +56,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
       setLoading(true);
       setError(null);
       const cityFilter = selectedCity && selectedCity !== 'All' ? selectedCity : undefined;
-      const [sumRes, seaRes, stateRes] = await Promise.all([
+      const [sumRes, seaRes, stateRes, zoneRes] = await Promise.all([
         api.getHistoricalSummary(
           undefined,
           cityFilter,
@@ -62,10 +66,12 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
         ),
         api.getSeasonalComparison(cityFilter),
         api.getStateAnalytics(),
+        api.getZoneInsights(cityFilter).catch(() => null),
       ]);
       setAnalytics(sumRes);
       setSeasonal(seaRes.seasons || []);
       setStates(stateRes.states || []);
+      setZoneInsights(zoneRes);
     } catch (err: any) {
       setError(err.message || 'Failed to load environmental analytics.');
     } finally {
@@ -106,6 +112,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
       }
     );
     window.open(url, '_blank');
+    toast.success('CSV export started', 'Downloading longitudinal analytics report.');
   };
 
   return (
@@ -114,13 +121,13 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full accent-cyan-pill text-xs font-semibold uppercase tracking-wider">
             <FileText className="w-3.5 h-3.5" />
-            <span>Database-Backed Longitudinal Analytics</span>
+            <span>Longitudinal, Seasonal &amp; Zone Telemetry</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Environmental Analytics — {selectedCity === 'All' ? 'All India' : selectedCity}
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-            Aggregated trends, seasonal comparisons, state-wise rankings, CPCB compliance ratios, and Pearson wind–AQI correlations computed from stored observations.
+            Aggregated trends, seasonal comparisons, Industrial vs. Traffic zone analysis, state rankings, and Pearson wind–AQI correlations.
           </p>
         </div>
 
@@ -154,7 +161,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
                 key={r}
                 onClick={() => setAggregation(r)}
                 className={`px-2.5 py-1 rounded-lg capitalize font-semibold ${
-                  aggregation === r ? 'bg-emerald-700 text-white preserve-white' : 'text-slate-300'
+                  aggregation === r ? 'btn-cinematic-emerald' : 'text-slate-300'
                 }`}
               >
                 {r}
@@ -192,7 +199,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
                 <span>CPCB CLEAN DAYS (AQI ≤ 100)</span>
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
               </div>
-              <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+              <div className="text-3xl font-black text-emerald-500 tabular-nums">
                 {compliance ? <AnimatedCounter value={compliance.clean_air_percent} decimals={1} suffix="%" /> : '—'}
               </div>
               <div className="text-[11px] text-slate-400">
@@ -233,9 +240,9 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
             <div className="p-4 rounded-2xl glass-card border border-emerald-500/15 space-y-1">
               <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <span>WIND vs AQI CORRELATION</span>
-                <Wind className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                <Wind className="w-4 h-4 text-cyan-500" />
               </div>
-              <div className="text-3xl font-black text-cyan-700 dark:text-cyan-300 font-mono tabular-nums">
+              <div className="text-3xl font-black text-cyan-500 font-mono tabular-nums">
                 {windAqiCorr != null ? `r = ${windAqiCorr.toFixed(2)}` : '—'}
               </div>
               <div className="text-[11px] text-slate-400">
@@ -258,7 +265,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
               </div>
               {trendSummary && (
                 <div className="text-xs font-mono text-slate-300">
-                  Cleanest: <strong className="text-emerald-600 dark:text-emerald-400">{trendSummary.cleanest_period} ({trendSummary.cleanest_avg_aqi})</strong>
+                  Cleanest: <strong className="text-emerald-500">{trendSummary.cleanest_period} ({trendSummary.cleanest_avg_aqi})</strong>
                 </div>
               )}
             </div>
@@ -268,19 +275,67 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
                 <AreaChart data={chartSeries} margin={{ top: 10, right: 16, left: -10, bottom: 0 }}>
                   <defs>
                     <linearGradient id="envTrendGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0F6E4A" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#0F6E4A" stopOpacity={0.02} />
+                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#10B981" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
                   <XAxis dataKey="period" stroke="#64748b" fontSize={10} />
                   <YAxis stroke="#64748b" fontSize={11} />
                   <Tooltip />
-                  <Area type="monotone" dataKey={pollutantKey} name={pollutantLabels[pollutantKey]} stroke="#0F6E4A" strokeWidth={2.5} fill="url(#envTrendGrad)" />
+                  <Area type="monotone" dataKey={pollutantKey} name={pollutantLabels[pollutantKey]} stroke="#10B981" strokeWidth={2.5} fill="url(#envTrendGrad)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           </div>
+
+          {/* Traffic & Industrial Pollution Insights */}
+          {zoneInsights && zoneInsights.zones.length > 0 && (
+            <div className="p-6 rounded-3xl glass-panel border border-emerald-500/20 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-emerald-500/15">
+                <div>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Factory className="w-5 h-5 text-amber-500" />
+                    Traffic, Industrial &amp; Green Zone Pollution Insights
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Computed from {zoneInsights.total_stations} monitored stations grouped by site classification.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {zoneInsights.zones.map((z) => (
+                  <div key={z.zone_type} className="p-4 rounded-2xl bg-forest-900/50 border border-emerald-500/15 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white text-sm">{z.zone_type}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-forest-950/70 text-slate-300">
+                        {z.station_count} stn{z.station_count === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-2xl font-black text-white tabular-nums">{z.avg_aqi}</span>
+                      <span className="text-xs text-emerald-500 font-semibold">{z.category}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] pt-1 border-t border-emerald-500/10">
+                      <div>PM2.5: <strong className="text-white">{z.avg_pm25 ?? '—'}</strong></div>
+                      <div>PM10: <strong className="text-white">{z.avg_pm10 ?? '—'}</strong></div>
+                      <div>NO₂: <strong className="text-white">{z.avg_no2 ?? '—'}</strong></div>
+                      <div>SO₂: <strong className="text-white">{z.avg_so2 ?? '—'}</strong></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {zoneInsights.insights.length > 0 && (
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  {zoneInsights.insights.map((ins, i) => (
+                    <li key={i}>• {ins}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* Seasonal + State-Wise Comparison */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -295,7 +350,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
                     <YAxis stroke="#64748b" fontSize={11} />
                     <Tooltip />
                     <Legend />
-                    <Bar dataKey="avg_aqi" name="Avg AQI" fill="#0F6E4A" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="avg_aqi" name="Avg AQI" fill="#10B981" radius={[6, 6, 0, 0]} />
                     <Bar dataKey="avg_pm25" name="Avg PM2.5" fill="#2BB2C4" radius={[6, 6, 0, 0]} />
                     <Bar dataKey="avg_pm10" name="Avg PM10" fill="#84BFA0" radius={[6, 6, 0, 0]} />
                   </BarChart>
@@ -313,7 +368,7 @@ export const EnvironmentalAnalyticsPage: React.FC<EnvironmentalAnalyticsPageProp
                     <XAxis type="number" stroke="#64748b" fontSize={11} />
                     <YAxis type="category" dataKey="state" stroke="#64748b" fontSize={10} width={105} />
                     <Tooltip />
-                    <Bar dataKey="avg_aqi" name="Avg AQI" fill="#0F6E4A" radius={[0, 6, 6, 0]} />
+                    <Bar dataKey="avg_aqi" name="Avg AQI" fill="#10B981" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
