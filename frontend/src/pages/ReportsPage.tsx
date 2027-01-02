@@ -7,10 +7,12 @@ import {
   ShieldCheck,
   FileSpreadsheet,
   AlertCircle,
+  Clock,
 } from 'lucide-react';
 import { City, HistoricalAnalytics } from '../types';
 import { api } from '../services/api';
 import { playCyberClick } from '../utils/audioSystem';
+import { useToast } from '../context/ToastContext';
 
 interface ReportsPageProps {
   cities: City[];
@@ -29,6 +31,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [generating, setGenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<HistoricalAnalytics | null>(null);
+  const toast = useToast();
 
   useEffect(() => {
     let active = true;
@@ -91,8 +94,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       a.download = `AirGuard_${activeCity}_${reportType}_report.${format}`;
       a.click();
       window.URL.revokeObjectURL(objUrl);
+      toast.success(`Downloaded ${activeCity} ${reportType} report (${format.toUpperCase()}).`);
     } catch (err: any) {
-      setError(err.message || 'Failed to download report.');
+      const msg = err.message || 'Failed to download report.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setGenerating(false);
     }
@@ -166,7 +172,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 key={fmt.id}
                 onClick={() => setReportType(fmt.id as any)}
                 className={`px-3 py-1 rounded-lg font-semibold ${
-                  reportType === fmt.id ? 'bg-emerald-700 text-white preserve-white' : 'text-slate-300'
+                  reportType === fmt.id ? 'btn-cinematic-emerald' : 'text-slate-300'
                 }`}
               >
                 {fmt.label}
@@ -185,7 +191,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 onClick={() => toggleCompareCity(c.name)}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border ${
                   selected
-                    ? 'bg-emerald-700 text-white preserve-white border-emerald-700'
+                    ? 'btn-cinematic-emerald'
                     : 'bg-forest-900/40 border-emerald-500/15 text-slate-300'
                 }`}
               >
@@ -220,7 +226,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-xl bg-forest-900/50 border border-emerald-500/15">
-            <span className="text-slate-400 block text-[10px] uppercase font-mono">24h PM2.5 Limit (60 µg/m³)</span>
+            <span className="text-slate-400 block text-[10px] font-mono">
+              <span className="uppercase">24h PM2.5 Limit</span> (60 µg/m³)
+            </span>
             <span className="text-lg font-bold text-white mt-1 block">
               {comp ? `${comp.pm25_exceed_days} / ${comp.total_days} days exceeded` : '—'}
             </span>
@@ -229,7 +237,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </span>
           </div>
           <div className="p-4 rounded-xl bg-forest-900/50 border border-emerald-500/15">
-            <span className="text-slate-400 block text-[10px] uppercase font-mono">24h PM10 Limit (100 µg/m³)</span>
+            <span className="text-slate-400 block text-[10px] font-mono">
+              <span className="uppercase">24h PM10 Limit</span> (100 µg/m³)
+            </span>
             <span className="text-lg font-bold text-white mt-1 block">
               {comp ? `${comp.pm10_exceed_days} / ${comp.total_days} days exceeded` : '—'}
             </span>
@@ -248,6 +258,53 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Daily & Weekly Environmental Report Digests */}
+      {analytics && (analytics.trend_data || []).length > 0 && (() => {
+        const recent = analytics.trend_data || [];
+        const latestDay = recent[recent.length - 1];
+        const weekSlice = recent.slice(-7);
+        const weekAvgAqi = weekSlice.reduce((s, d) => s + d.avg_aqi, 0) / weekSlice.length;
+        const weekAvgPm25 = weekSlice.reduce((s, d) => s + (d.avg_pm25 ?? 0), 0) / weekSlice.length;
+        const weekPeak = weekSlice.reduce((best, d) => (d.avg_aqi > best.avg_aqi ? d : best), weekSlice[0]);
+        const weekCleanDays = weekSlice.filter((d) => d.avg_aqi <= 100).length;
+
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-5 rounded-3xl glass-card border border-emerald-500/20 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-emerald-500" />
+                  Daily Environmental Digest ({latestDay.period})
+                </span>
+                <span className="text-[10px] font-mono text-emerald-500 uppercase">Latest Day</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {activeCity} recorded a daily mean AQI of <strong className="text-white">{Math.round(latestDay.avg_aqi)}</strong> (peak hourly{' '}
+                <strong className="text-white">{Math.round(latestDay.max_aqi ?? latestDay.avg_aqi)}</strong>) with mean PM2.5 at{' '}
+                <strong className="text-white">{(latestDay.avg_pm25 ?? 0).toFixed(1)} µg/m³</strong> and PM10 at{' '}
+                <strong className="text-white">{(latestDay.avg_pm10 ?? 0).toFixed(1)} µg/m³</strong>.
+              </p>
+            </div>
+
+            <div className="p-5 rounded-3xl glass-card border border-emerald-500/20 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-cyan-500" />
+                  7-Day Weekly Environmental Digest
+                </span>
+                <span className="text-[10px] font-mono text-cyan-500 uppercase">{weekSlice.length} Days</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                7-day rolling AQI averaged <strong className="text-white">{Math.round(weekAvgAqi)}</strong> (PM2.5 avg{' '}
+                <strong className="text-white">{weekAvgPm25.toFixed(1)} µg/m³</strong>). Clean air days (AQI ≤ 100):{' '}
+                <strong className="text-emerald-500">{weekCleanDays}/{weekSlice.length}</strong>; weekly peak occurred on{' '}
+                <strong className="text-white">{weekPeak.period}</strong> (AQI {Math.round(weekPeak.avg_aqi)}).
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Daily Calendar Heatmap */}
       <div className="p-6 rounded-3xl glass-panel border border-emerald-500/20 space-y-4">
