@@ -5,6 +5,7 @@ import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from app.core.cache import api_cache
 from app.models.models import AirQualityObservation, Station, City
 
 def get_historical_analytics(
@@ -17,9 +18,35 @@ def get_historical_analytics(
 ) -> Dict[str, Any]:
     """
     Computes aggregated historical trends, pollutant summary statistics,
-    correlation matrices, and detects high pollution peaks.
+    correlation matrices, weather scatter samples, and high pollution peaks.
     """
-    query = db.query(AirQualityObservation).join(Station)
+    if start_date and end_date and start_date > end_date:
+        raise ValueError("start_date must be earlier than or equal to end_date.")
+
+    cache_key = (
+        f"hist_analytics:{station_id or 'all'}:{city_name or 'all'}:"
+        f"{start_date.isoformat() if start_date else 'none'}:"
+        f"{end_date.isoformat() if end_date else 'none'}:{aggregation}"
+    )
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    query = db.query(
+        AirQualityObservation.timestamp,
+        AirQualityObservation.aqi,
+        AirQualityObservation.pm25,
+        AirQualityObservation.pm10,
+        AirQualityObservation.no2,
+        AirQualityObservation.so2,
+        AirQualityObservation.co,
+        AirQualityObservation.o3,
+        AirQualityObservation.temperature,
+        AirQualityObservation.humidity,
+        AirQualityObservation.wind_speed,
+        AirQualityObservation.rainfall,
+        AirQualityObservation.data_source,
+    ).join(Station)
     if city_name:
         query = query.join(City).filter(City.name.ilike(f"%{city_name}%"))
     if station_id:
@@ -33,7 +60,7 @@ def get_historical_analytics(
     records = query.all()
 
     if not records:
-        return {
+        empty_res = {
             "city": city_name,
             "station": str(station_id) if station_id else None,
             "total_records": 0,
@@ -46,31 +73,20 @@ def get_historical_analytics(
             "data_sources": {},
             "compliance_summary": None,
             "trend_summary": None,
+            "weather_scatter": [],
         }
+        api_cache.set(cache_key, empty_res, ttl=15.0)
+        return empty_res
 
-    data_sources: Dict[str, int] = {}
-    for r in records:
-        src = r.data_source or "unknown"
-        data_sources[src] = data_sources.get(src, 0) + 1
-
-    data = [
-        {
-            "timestamp": r.timestamp,
-            "aqi": r.aqi,
-            "pm25": r.pm25,
-            "pm10": r.pm10,
-            "no2": r.no2,
-            "so2": r.so2,
-            "co": r.co,
-            "o3": r.o3,
-            "temperature": r.temperature,
-            "humidity": r.humidity,
-            "wind_speed": r.wind_speed,
-            "rainfall": r.rainfall,
-        }
-        for r in records
-    ]
-    df = pd.DataFrame(data)
+    df = pd.DataFrame(
+        records,
+        columns=[
+            "timestamp", "aqi", "pm25", "pm10", "no2", "so2", "co", "o3",
+            "temperature", "humidity", "wind_speed", "rainfall", "data_source",
+        ],
+    )
+    src_counts = df["data_source"].fillna("unknown").value_counts().to_dict()
+    data_sources: Dict[str, int] = {str(k): int(v) for k, v in src_counts.items()}
 
     # 1. Summary Statistics for numerical variables
     pollutants = ["aqi", "pm25", "pm10", "no2", "so2", "co", "o3", "temperature", "humidity"]
@@ -197,12 +213,27 @@ def get_historical_analytics(
             "cleanest_avg_aqi": cleanest_pt["avg_aqi"],
         }
 
-    return {
+    # 6. Downsampled weather-vs-AQI scatter points for correlation plots (up to 120 points)
+    scatter_df = df[["aqi", "temperature", "humidity", "wind_speed", "rainfall"]].dropna()
+    weather_scatter: List[Dict[str, Any]] = []
+    if not scatter_df.empty:
+        sample_idx = np.linspace(0, len(scatter_df) - 1, min(120, len(scatter_df)), dtype=int)
+        for idx in sample_idx:
+            row = scatter_df.iloc[idx]
+            weather_scatter.append({
+                "aqi": round(float(row["aqi"]), 1),
+                "temperature": round(float(row["temperature"]), 1),
+                "humidity": round(float(row["humidity"]), 1),
+                "wind_speed": round(float(row["wind_speed"]), 1),
+                "rainfall": round(float(row["rainfall"]), 1),
+            })
+
+    result = {
         "city": city_name,
         "station": str(station_id) if station_id else None,
-        "total_records": len(records),
-        "start_time": records[0].timestamp,
-        "end_time": records[-1].timestamp,
+        "total_records": len(df),
+        "start_time": df["timestamp"].iloc[0].to_pydatetime() if hasattr(df["timestamp"].iloc[0], "to_pydatetime") else df["timestamp"].iloc[0],
+        "end_time": df["timestamp"].iloc[-1].to_pydatetime() if hasattr(df["timestamp"].iloc[-1], "to_pydatetime") else df["timestamp"].iloc[-1],
         "summary_statistics": summary_stats,
         "trend_data": trend_data,
         "correlations": {
@@ -213,7 +244,10 @@ def get_historical_analytics(
         "data_sources": data_sources,
         "compliance_summary": compliance_summary,
         "trend_summary": trend_summary,
+        "weather_scatter": weather_scatter,
     }
+    api_cache.set(cache_key, result, ttl=30.0)
+    return result
 
 
 def get_state_analytics(db: Session) -> Dict[str, Any]:
