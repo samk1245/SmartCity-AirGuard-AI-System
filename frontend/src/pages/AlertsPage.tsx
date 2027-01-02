@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AlertSummary, AlertRule, City, NotificationStatus } from '../types';
 import { api } from '../services/api';
+import { useToast } from '../context/ToastContext';
 
 interface AlertsPageProps {
   cities?: City[];
@@ -43,6 +44,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
   const [ruleSeverity, setRuleSeverity] = useState<'Info' | 'Warning' | 'Danger' | 'Critical'>('Warning');
   const [evaluating, setEvaluating] = useState(false);
   const [evalMessage, setEvalMessage] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadAlerts = useCallback(async () => {
     try {
@@ -91,9 +93,13 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
       setRules((prev) => [created, ...prev]);
       setRuleName('');
       setRuleCity('');
-      setEvalMessage(`Rule "${created.name}" created. Click "Evaluate Rules" to check latest station readings.`);
+      const msg = `Rule "${created.name}" created. Click "Evaluate Rules Now" to check latest station readings.`;
+      setEvalMessage(msg);
+      toast.success(`Alert rule "${created.name}" saved.`);
     } catch (err: any) {
-      setError(err.message || 'Failed to create alert rule.');
+      const msg = err.message || 'Failed to create alert rule.';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -101,8 +107,11 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
     try {
       await api.deleteAlertRule(id);
       setRules((prev) => prev.filter((r) => r.id !== id));
+      toast.info('Alert rule deleted.');
     } catch (err: any) {
-      setError(err.message || 'Failed to delete alert rule.');
+      const msg = err.message || 'Failed to delete alert rule.';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -111,14 +120,17 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
       setEvaluating(true);
       setError(null);
       const res = await api.evaluateAlertRules();
-      setEvalMessage(
+      const msg =
         `Evaluated ${res.evaluated_rules} rule(s); triggered ${res.triggered_alerts} new alert(s)` +
-        (res.emails_sent ? ` and sent ${res.emails_sent} email digest.` : '.')
-      );
+        (res.emails_sent ? ` and sent ${res.emails_sent} email digest.` : '.');
+      setEvalMessage(msg);
+      toast.success(msg);
       await loadAlerts();
       onAlertsChanged?.();
     } catch (err: any) {
-      setError(err.message || 'Failed to evaluate rules.');
+      const msg = err.message || 'Failed to evaluate rules.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setEvaluating(false);
     }
@@ -137,9 +149,12 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
             }
           : null
       );
+      toast.success('Alert acknowledged.');
       onAlertsChanged?.();
     } catch (e: any) {
-      setError(e.message || 'Failed to acknowledge alert.');
+      const msg = e.message || 'Failed to acknowledge alert.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusyId(null);
     }
@@ -158,9 +173,12 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
             }
           : null
       );
+      toast.info('Alert marked as read.');
       onAlertsChanged?.();
     } catch (e: any) {
-      setError(e.message || 'Failed to mark alert read.');
+      const msg = e.message || 'Failed to mark alert read.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusyId(null);
     }
@@ -180,9 +198,12 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
             }
           : null
       );
+      toast.info('Alert dismissed.');
       onAlertsChanged?.();
     } catch (e: any) {
-      setError(e.message || 'Failed to dismiss alert.');
+      const msg = e.message || 'Failed to dismiss alert.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusyId(null);
     }
@@ -191,11 +212,15 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
   const handleMarkAllRead = async () => {
     try {
       const res = await api.markAllAlertsRead();
-      setEvalMessage(`Marked ${res.marked_read} notification(s) as read.`);
+      const msg = `Marked ${res.marked_read} notification(s) as read.`;
+      setEvalMessage(msg);
+      toast.success(msg);
       await loadAlerts();
       onAlertsChanged?.();
     } catch (e: any) {
-      setError(e.message || 'Failed to mark all as read.');
+      const msg = e.message || 'Failed to mark all as read.';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -237,7 +262,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ cities = [], onAlertsCha
                 key={b.label}
                 onClick={() => setAckFilter(b.val)}
                 className={`px-3 py-1 rounded-lg font-semibold ${
-                  ackFilter === b.val ? 'bg-emerald-700 text-white preserve-white' : 'text-slate-300'
+                  ackFilter === b.val ? 'btn-cinematic-emerald' : 'text-slate-300'
                 }`}
               >
                 {b.label}

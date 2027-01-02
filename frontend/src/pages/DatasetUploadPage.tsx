@@ -10,12 +10,14 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useToast } from '../context/ToastContext';
 
 export const DatasetUploadPage: React.FC = () => {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -39,10 +41,16 @@ export const DatasetUploadPage: React.FC = () => {
       const res = await api.uploadDataset(file);
       setResult(res);
       if (!res.success) {
-        setError(res.error || 'Upload was rejected by validation engine.');
+        const msg = res.error || 'Upload was rejected by validation engine.';
+        setError(msg);
+        toast.error(msg);
+      } else {
+        toast.success(`Imported ${res.imported_count} records into database.`);
       }
     } catch (err: any) {
-      setError(err.message || 'Dataset upload failed');
+      const msg = err.message || 'Dataset upload failed';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setUploading(false);
     }
