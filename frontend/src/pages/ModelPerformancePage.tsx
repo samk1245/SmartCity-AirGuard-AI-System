@@ -8,6 +8,8 @@ import {
   AlertCircle,
   History,
   BarChart2,
+  Brain,
+  Layers,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -24,8 +26,10 @@ import {
 import { ModelMetrics, ModelVersionItem } from '../types';
 import { api } from '../services/api';
 import { SkeletonChart } from '../components/SkeletonLoader';
+import { useToast } from '../context/ToastContext';
 
 export const ModelPerformancePage: React.FC = () => {
+  const toast = useToast();
   const [modelData, setModelData] = useState<ModelMetrics | null>(null);
   const [versions, setVersions] = useState<ModelVersionItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,10 +66,14 @@ export const ModelPerformancePage: React.FC = () => {
       setStatusMessage(null);
       setError(null);
       const res = await api.triggerTrainModel(selectedAlgo);
-      setStatusMessage(`Trained and activated ${res.model_name} (${res.version}) — R² ${res.metrics?.r2}, MAE ${res.metrics?.mae}.`);
+      const msg = `Trained and activated ${res.model_name} (${res.version}) — R² ${res.metrics?.r2}, MAE ${res.metrics?.mae}.`;
+      setStatusMessage(msg);
+      toast.success('Model trained & activated', msg);
       await loadMetrics();
     } catch (e: any) {
-      setError(`Retraining failed: ${e.message}`);
+      const msg = `Retraining failed: ${e.message}`;
+      setError(msg);
+      toast.error('Training error', e.message);
     } finally {
       setRetraining(false);
     }
@@ -78,9 +86,11 @@ export const ModelPerformancePage: React.FC = () => {
       setError(null);
       await api.activateModelVersion(version);
       setStatusMessage(`Switched active serving model to ${version}.`);
+      toast.success('Active model switched', `Now serving predictions from ${version}.`);
       await loadMetrics();
     } catch (e: any) {
       setError(e.message || 'Failed to activate version.');
+      toast.error('Activation failed', e.message);
     } finally {
       setActivatingVersion(null);
     }
@@ -95,19 +105,23 @@ export const ModelPerformancePage: React.FC = () => {
       ]
     : [];
 
+  const pollutantList = modelData?.pollutant_metrics
+    ? Object.entries(modelData.pollutant_metrics)
+    : [];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-3xl glass-panel border border-emerald-500/20">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full accent-cyan-pill text-xs font-semibold uppercase tracking-wider mb-2">
             <Cpu className="w-3.5 h-3.5" />
-            <span>ML Validation &amp; Versioning</span>
+            <span>ML Validation, Benchmarks &amp; Explainability</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Model Performance &amp; Registry
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-            Chronological out-of-sample evaluation (MAE, RMSE, R²), baseline comparisons, residual diagnostics, and version rollback.
+            Chronological out-of-sample evaluation (MAE, RMSE, R²), TimeSeriesSplit CV, multi-regressor comparison, per-pollutant accuracy, and Explainable AI feature importances.
           </p>
         </div>
 
@@ -115,6 +129,7 @@ export const ModelPerformancePage: React.FC = () => {
           <select
             value={selectedAlgo}
             onChange={(e) => setSelectedAlgo(e.target.value)}
+            aria-label="Select regression algorithm"
             className="px-3 py-2 rounded-xl glass-input text-xs font-medium"
           >
             <option value="HistGradientBoosting">HistGradientBoosting</option>
@@ -129,13 +144,13 @@ export const ModelPerformancePage: React.FC = () => {
             className="btn-cinematic-emerald px-4 py-2 rounded-xl text-xs flex items-center gap-2 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${retraining ? 'animate-spin' : ''}`} />
-            {retraining ? 'Training...' : 'Retrain & Version'}
+            {retraining ? 'Training Pipeline...' : 'Retrain & Benchmark'}
           </button>
         </div>
       </div>
 
       {statusMessage && (
-        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-mint-300 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{statusMessage}</span>
         </div>
@@ -155,8 +170,8 @@ export const ModelPerformancePage: React.FC = () => {
           {/* KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="glass-card border border-emerald-500/15 rounded-2xl p-5">
-              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">R² Score</span>
-              <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Held-Out R²</span>
+              <div className="text-3xl font-black text-emerald-500 mt-1 tabular-nums">
                 {modelData.metrics.r2}
               </div>
               <div className="text-[11px] text-slate-400 mt-1 font-mono">
@@ -165,18 +180,18 @@ export const ModelPerformancePage: React.FC = () => {
             </div>
 
             <div className="glass-card border border-emerald-500/15 rounded-2xl p-5">
-              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">MAE</span>
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Held-Out MAE</span>
               <div className="text-3xl font-black text-white mt-1 tabular-nums">
                 {modelData.metrics.mae} <span className="text-xs font-mono font-normal text-slate-400">AQI</span>
               </div>
-              <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 font-semibold">
+              <div className="text-[11px] text-emerald-500 mt-1 font-semibold">
                 {modelData.metrics.mae_improvement_percent ?? 0}% better than mean
               </div>
             </div>
 
             <div className="glass-card border border-emerald-500/15 rounded-2xl p-5">
-              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">RMSE</span>
-              <div className="text-3xl font-black text-cyan-700 dark:text-cyan-300 mt-1 tabular-nums">
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">Held-Out RMSE</span>
+              <div className="text-3xl font-black text-cyan-500 mt-1 tabular-nums">
                 {modelData.metrics.rmse}
               </div>
               <div className="text-[11px] text-slate-400 mt-1 font-mono">
@@ -185,10 +200,12 @@ export const ModelPerformancePage: React.FC = () => {
             </div>
 
             <div className="glass-card border border-emerald-500/15 rounded-2xl p-5">
-              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">PM2.5 &amp; PM10 Sub-Models</span>
-              <div className="text-xs font-bold text-white mt-2 space-y-1 font-mono">
-                <div>PM2.5: MAE {modelData.metrics.pm25_mae ?? '—'} (R² {modelData.metrics.pm25_r2 ?? '—'})</div>
-                <div>PM10: MAE {modelData.metrics.pm10_mae ?? '—'} (R² {modelData.metrics.pm10_r2 ?? '—'})</div>
+              <span className="text-[11px] text-slate-400 uppercase font-mono font-bold">TimeSeriesSplit CV</span>
+              <div className="text-2xl font-black text-white mt-1 tabular-nums">
+                {modelData.cv_metrics ? `${modelData.cv_metrics.cv_mae_mean} ± ${modelData.cv_metrics.cv_mae_std}` : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1 font-mono">
+                {modelData.cv_metrics ? `${modelData.cv_metrics.n_splits}-fold CV MAE (R² ${modelData.cv_metrics.cv_r2_mean})` : 'Retrain for CV stats'}
               </div>
             </div>
 
@@ -202,11 +219,31 @@ export const ModelPerformancePage: React.FC = () => {
             </div>
           </div>
 
+          {/* 6 Criteria Pollutant Sub-Model Metrics */}
+          {pollutantList.length > 0 && (
+            <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-500" />
+                Criteria Pollutant Sub-Model Accuracy (Chronological Test Set)
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {pollutantList.map(([pol, met]) => (
+                  <div key={pol} className="p-3.5 rounded-xl bg-forest-900/50 border border-emerald-500/15 font-mono text-xs">
+                    <span className="text-[11px] font-bold uppercase text-cyan-500 block">{pol}</span>
+                    <div className="text-lg font-black text-white mt-1">MAE {met.mae}</div>
+                    <div className="text-[11px] text-emerald-500">R² {met.r2}</div>
+                    <div className="text-[10px] text-slate-400">RMSE {met.rmse}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Actual vs Predicted */}
           <div className="glass-panel border border-emerald-500/20 rounded-3xl p-6">
             <h2 className="text-base font-bold text-white flex items-center gap-2 mb-1">
               <TrendingUp className="w-5 h-5 text-emerald-500" />
-              Actual vs. Predicted (Held-Out Chronological Test Set)
+              Actual vs. Predicted AQI (Held-Out Chronological Test Set)
             </h2>
             <p className="text-xs text-slate-400 mb-4">
               Out-of-sample test predictions with 10th–90th quantile intervals.
@@ -219,8 +256,8 @@ export const ModelPerformancePage: React.FC = () => {
                   <YAxis stroke="#64748b" fontSize={11} />
                   <Tooltip />
                   <Legend />
-                  <Line type="monotone" dataKey="actual" name="Actual AQI" stroke="#334155" strokeWidth={2} dot={{ r: 1.5 }} />
-                  <Line type="monotone" dataKey="predicted" name="Predicted AQI" stroke="#0F6E4A" strokeWidth={2.5} dot={{ r: 1.5 }} />
+                  <Line type="monotone" dataKey="actual" name="Actual AQI" stroke="#64748B" strokeWidth={2} dot={{ r: 1.5 }} />
+                  <Line type="monotone" dataKey="predicted" name="Predicted AQI" stroke="#10B981" strokeWidth={2.5} dot={{ r: 1.5 }} />
                   <Line type="monotone" dataKey="upper" name="90th Pct" stroke="#D97706" strokeDasharray="3 3" dot={false} />
                   <Line type="monotone" dataKey="lower" name="10th Pct" stroke="#2BB2C4" strokeDasharray="3 3" dot={false} />
                 </ComposedChart>
@@ -228,35 +265,38 @@ export const ModelPerformancePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Baselines + Residuals */}
+          {/* Explainable AI: Global Feature Importance + Residual Error Distribution */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <BarChart2 className="w-4 h-4 text-emerald-500" />
-                MAE Comparison vs Baselines (Lower is Better)
-              </h3>
-              <div className="h-60 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={baselineBars}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
-                    <XAxis dataKey="name" stroke="#64748b" fontSize={11} />
-                    <YAxis stroke="#64748b" fontSize={11} />
-                    <Tooltip />
-                    <Bar dataKey="mae" name="MAE (AQI)" fill="#0F6E4A" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-              {modelData.metrics.vs_lag1_improvement_percent != null && (
-                <p className="text-[11px] text-slate-400">
-                  vs Lag-1 Persistence: <strong>{modelData.metrics.vs_lag1_improvement_percent}%</strong> MAE change. Retrain to refresh persistence metrics for legacy models.
+            {modelData.feature_importances && modelData.feature_importances.length > 0 && (
+              <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Brain className="w-4 h-4 text-emerald-500" />
+                  Explainable AI: Global Permutation Feature Importance
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Measured on the held-out future test split (top 10 predictive drivers).
                 </p>
-              )}
-            </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={modelData.feature_importances.slice(0, 10)} layout="vertical" margin={{ left: 20, right: 16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
+                      <XAxis type="number" stroke="#64748b" fontSize={11} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
+                      <YAxis type="category" dataKey="feature" stroke="#64748b" fontSize={10} width={118} />
+                      <Tooltip formatter={(value: any) => [`${(Number(value) * 100).toFixed(2)}%`, 'Importance']} />
+                      <Bar dataKey="importance" fill="#10B981" radius={[0, 6, 6, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
 
-            {modelData.residual_histogram && modelData.residual_histogram.length > 0 ? (
+            {modelData.residual_histogram && modelData.residual_histogram.length > 0 && (
               <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
                 <h3 className="text-sm font-bold text-white">Residual Error Distribution (Pred − Actual)</h3>
-                <div className="h-60 w-full">
+                <p className="text-xs text-slate-400">
+                  Symmetric zero-centered error histogram across test observations.
+                </p>
+                <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={modelData.residual_histogram}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
@@ -273,26 +313,60 @@ export const ModelPerformancePage: React.FC = () => {
                   </p>
                 )}
               </div>
-            ) : (
-              modelData.feature_importances && modelData.feature_importances.length > 0 && (
-                <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Sliders className="w-4 h-4 text-emerald-500" />
-                    Permutation Feature Importance
-                  </h3>
-                  <div className="h-60 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={modelData.feature_importances.slice(0, 8)} layout="vertical" margin={{ left: 20, right: 16 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
-                        <XAxis type="number" stroke="#64748b" fontSize={11} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
-                        <YAxis type="category" dataKey="feature" stroke="#64748b" fontSize={10} width={110} />
-                        <Tooltip formatter={(value: any) => [`${(Number(value) * 100).toFixed(2)}%`, 'Importance']} />
-                        <Bar dataKey="importance" fill="#0F6E4A" radius={[0, 6, 6, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )
+            )}
+          </div>
+
+          {/* Multi-Model Comparison + Baselines */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-emerald-500" />
+                MAE vs Baselines (Lower is Better)
+              </h3>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={baselineBars}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(16,122,85,0.12)" />
+                    <XAxis dataKey="name" stroke="#64748b" fontSize={11} />
+                    <YAxis stroke="#64748b" fontSize={11} />
+                    <Tooltip />
+                    <Bar dataKey="mae" name="MAE (AQI)" fill="#0F6E4A" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              {modelData.metrics.vs_lag1_improvement_percent != null && (
+                <p className="text-[11px] text-slate-400">
+                  vs Lag-1 Persistence: <strong>{modelData.metrics.vs_lag1_improvement_percent}%</strong> error reduction • vs Lag-24 Seasonal: <strong>{modelData.metrics.vs_lag24_improvement_percent ?? '—'}%</strong>.
+                </p>
+              )}
+            </div>
+
+            {modelData.model_comparison && modelData.model_comparison.length > 0 && (
+              <div className="glass-panel border border-emerald-500/20 rounded-2xl p-6 space-y-3 overflow-x-auto">
+                <h3 className="text-sm font-bold text-white">Regression Model Benchmark (Identical Split)</h3>
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-emerald-500/15 text-slate-400 font-mono text-[10px] uppercase">
+                      <th className="py-2 pr-3">Model</th>
+                      <th className="py-2 pr-3 text-right">MAE</th>
+                      <th className="py-2 pr-3 text-right">RMSE</th>
+                      <th className="py-2 pr-3 text-right">R²</th>
+                      <th className="py-2 pr-3 text-right">Fit (s)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-500/10 font-mono">
+                    {modelData.model_comparison.map((row) => (
+                      <tr key={row.model_name}>
+                        <td className="py-2.5 pr-3 font-sans font-semibold text-white">{row.model_name}</td>
+                        <td className="py-2.5 pr-3 text-right text-emerald-500 font-bold">{row.mae}</td>
+                        <td className="py-2.5 pr-3 text-right text-slate-300">{row.rmse}</td>
+                        <td className="py-2.5 pr-3 text-right text-cyan-500">{row.r2}</td>
+                        <td className="py-2.5 pr-3 text-right text-slate-400">{row.fit_time_sec}s</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
 
@@ -320,7 +394,7 @@ export const ModelPerformancePage: React.FC = () => {
                     <tr key={v.version} className="hover:bg-emerald-500/5">
                       <td className="py-2.5 pr-3 text-white font-semibold">{v.version}</td>
                       <td className="py-2.5 pr-3 text-slate-300 font-sans">{v.model_name}</td>
-                      <td className="py-2.5 pr-3 text-right text-emerald-600 dark:text-emerald-400">{v.metrics?.r2 ?? '—'}</td>
+                      <td className="py-2.5 pr-3 text-right text-emerald-500">{v.metrics?.r2 ?? '—'}</td>
                       <td className="py-2.5 pr-3 text-right text-white">{v.metrics?.mae ?? '—'}</td>
                       <td className="py-2.5 pr-3 text-right text-slate-300">{v.metrics?.rmse ?? '—'}</td>
                       <td className="py-2.5 pr-3 text-right text-slate-400">
@@ -328,7 +402,7 @@ export const ModelPerformancePage: React.FC = () => {
                       </td>
                       <td className="py-2.5 pr-3 text-right">
                         {v.is_active ? (
-                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-sans font-semibold text-[10px]">
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-500 font-sans font-semibold text-[10px]">
                             Active
                           </span>
                         ) : (
